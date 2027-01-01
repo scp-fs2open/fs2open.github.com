@@ -232,6 +232,23 @@ add_file_folder("Default files\\\\data"
 add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/batched-f.sdr
 	def_files/data/effects/batched-v.sdr
+	def_files/data/effects/bindless.sdr
+	def_files/data/effects/bindless-debug-c.sdr
+	def_files/data/effects/light-test-c.sdr
+	def_files/data/effects/path-tracing.sdr
+	def_files/data/effects/path-tracing-c.sdr
+	def_files/data/effects/path-tracing-pass.sdr
+	def_files/data/effects/denoise-filter-c.sdr
+	def_files/data/effects/denoise-temporal-c.sdr
+	def_files/data/effects/denoise.sdr
+	def_files/data/effects/direct-light.sdr
+	def_files/data/effects/direct-light-c.sdr
+	def_files/data/effects/light-bounce-c.sdr
+	def_files/data/effects/light-change-c.sdr
+	def_files/data/effects/rt-common.sdr
+	def_files/data/effects/rt-debug-c.sdr
+	def_files/data/effects/rt-debug.sdr
+	def_files/data/effects/rt-scene.sdr
 	def_files/data/effects/bloom-comp-f.sdr
 	def_files/data/effects/blur-f.sdr
 	def_files/data/effects/brightpass-f.sdr
@@ -501,6 +518,10 @@ add_file_folder("Graphics"
 	graphics/render_queue.h
 	graphics/shadows.cpp
 	graphics/shadows.h
+	graphics/path_tracing.cpp
+	graphics/path_tracing.h
+	graphics/ray_tracing_editor.cpp
+	graphics/ray_tracing_editor.h
 	graphics/ssao.cpp
 	graphics/ssao.h
 	graphics/tmapper.h
@@ -617,12 +638,20 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/gr_vulkan.h
 		graphics/vulkan/VulkanBarrier.cpp
 		graphics/vulkan/VulkanBarrier.h
+		graphics/vulkan/VulkanBindless.cpp
+		graphics/vulkan/VulkanBindless.h
+		graphics/vulkan/VulkanBindlessSlots.cpp
+		graphics/vulkan/VulkanBindlessSlots.h
 		graphics/vulkan/VulkanBuffer.cpp
 		graphics/vulkan/VulkanBuffer.h
 		graphics/vulkan/VulkanConvert.cpp
 		graphics/vulkan/VulkanConvert.h
+		graphics/vulkan/VulkanCounterBuffer.cpp
+		graphics/vulkan/VulkanCounterBuffer.h
 		graphics/vulkan/VulkanDeferred.cpp
 		graphics/vulkan/VulkanDeferred.h
+		graphics/vulkan/VulkanDeferredLights.cpp
+		graphics/vulkan/VulkanDeferredLights.h
 		graphics/vulkan/VulkanDeletionQueue.cpp
 		graphics/vulkan/VulkanDeletionQueue.h
 		graphics/vulkan/VulkanDescriptorManager.cpp
@@ -630,22 +659,37 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanDraw.cpp
 		graphics/vulkan/VulkanDraw.h
 		graphics/vulkan/VulkanDrawAPI.cpp
+		graphics/vulkan/VulkanLightGrid.cpp
+		graphics/vulkan/VulkanLightGrid.h
 		graphics/vulkan/VulkanMemory.cpp
 		graphics/vulkan/VulkanMemory.h
 		graphics/vulkan/VulkanOpenXR.cpp
 		graphics/vulkan/VulkanOpenXR.h
+		graphics/vulkan/VulkanPathTracingAccumulator.cpp
+		graphics/vulkan/VulkanPathTracingAccumulator.h
 		graphics/vulkan/VulkanPerFrameUbo.cpp
 		graphics/vulkan/VulkanPerFrameUbo.h
 		graphics/vulkan/VulkanPipeline.cpp
 		graphics/vulkan/VulkanPipeline.h
 		graphics/vulkan/VulkanPostProcessing.cpp
 		graphics/vulkan/VulkanPostProcessing.h
+		graphics/vulkan/VulkanPostProcessingBindlessDebug.cpp
 		graphics/vulkan/VulkanPostProcessingBloom.cpp
 		graphics/vulkan/VulkanPostProcessingCommon.cpp
 		graphics/vulkan/VulkanPostProcessingCortao.cpp
 		graphics/vulkan/VulkanPostProcessingDistortion.cpp
 		graphics/vulkan/VulkanPostProcessingFog.cpp
 		graphics/vulkan/VulkanPostProcessingGBuffer.cpp
+		graphics/vulkan/VulkanPostProcessingDenoiser.cpp
+		graphics/vulkan/VulkanPostProcessingDenoiser.h
+		graphics/vulkan/VulkanPostProcessingPathTracing.cpp
+		graphics/vulkan/VulkanPostProcessingPathTracing.h
+		graphics/vulkan/VulkanPostProcessingLightTest.cpp
+		graphics/vulkan/VulkanPostProcessingLightTest.h
+		graphics/vulkan/VulkanPostProcessingRtDebug.cpp
+		graphics/vulkan/VulkanPostProcessingRtDebug.h
+		graphics/vulkan/VulkanRtDebugPass.cpp
+		graphics/vulkan/VulkanRtDebugPass.h
 		graphics/vulkan/VulkanPostProcessingLDR.cpp
 		graphics/vulkan/VulkanPostProcessingLighting.cpp
 		graphics/vulkan/VulkanPostProcessingMSAA.cpp
@@ -659,6 +703,8 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanRaytracing.cpp
 		graphics/vulkan/VulkanRaytracing.h
 		graphics/vulkan/VulkanRaytracingBlas.cpp
+		graphics/vulkan/VulkanRaytracingScene.cpp
+		graphics/vulkan/VulkanRaytracingScene.h
 		graphics/vulkan/VulkanRaytracingTlas.cpp
 		graphics/vulkan/VulkanRenderer.cpp
 		graphics/vulkan/VulkanRenderer.h
@@ -667,6 +713,8 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanRendererSetup.cpp
 		graphics/vulkan/VulkanRenderFrame.cpp
 		graphics/vulkan/VulkanRenderFrame.h
+		graphics/vulkan/VulkanRtView.cpp
+		graphics/vulkan/VulkanRtView.h
 		graphics/vulkan/VulkanShader.cpp
 		graphics/vulkan/VulkanShader.h
 		graphics/vulkan/VulkanShaderCompiler.cpp

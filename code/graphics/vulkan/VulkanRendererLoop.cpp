@@ -327,6 +327,11 @@ void VulkanRenderer::discardFrame()
 	m_currentCommandBuffers.clear();
 	m_frameInProgress = false;
 
+	if (m_raytracingManager && m_raytracingManager->onFrameDiscarded()) {
+		m_descriptorManager->setCurrentShadowTlas(m_raytracingManager->getTlasForShaderBinding());
+		m_drawManager->invalidateGlobalSet();
+	}
+
 	// This frame never submitted, so it does not own the image any more.
 	if (m_current->currentImage < m_current->imageRenderFrame.size()) {
 		m_current->imageRenderFrame[m_current->currentImage] = nullptr;
@@ -720,6 +725,7 @@ void VulkanRenderer::endSceneRendering()
 	m_postProcessor->executeSMAA(m_currentCommandBuffer);
 	m_postProcessor->executeLightshafts(m_currentCommandBuffer);
 	m_postProcessor->executePostEffects(m_currentCommandBuffer);
+	m_postProcessor->executeBindlessDebug(m_currentCommandBuffer);
 
 	// Begin the resumed swap chain render pass (loadOp=eLoad to preserve pre-scene content).
 	// Non-flipped viewport for the post-processing blit (HDR texture is already in

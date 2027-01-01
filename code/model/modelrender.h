@@ -19,6 +19,8 @@
 #include "graphics/util/UniformBuffer.h"
 #include "utils/boost/hash_combine.h"
 
+#include <optional>
+
 struct prop_info;
 
 extern SCP_vector<light> Lights;
@@ -90,6 +92,8 @@ class model_render_params
 
 	int Forced_bitmap;
 
+	std::optional<int> Base_texture_override;
+
 	int Insignia_bitmap;
 
 	std::shared_ptr<const model_texture_replace> Replacement_textures;
@@ -127,6 +131,8 @@ public:
 	void set_color(int r, int g, int b);
 	void set_alpha(float alpha);
 	void set_forced_bitmap(int bitmap);
+	// Uses this bitmap in place of the base texture of the model. A replacement texture still has priority.
+	void set_base_texture_override(int bitmap);
 	void set_insignia_bitmap(int bitmap);
 	void set_replacement_textures(std::shared_ptr<const model_texture_replace> textures);
 	void set_team_color(const team_color &clr);
@@ -154,8 +160,9 @@ public:
 	const color& get_color() const;
 	float get_alpha() const;
 	int get_forced_bitmap() const;
+	const std::optional<int>& get_base_texture_override() const;
 	int get_insignia_bitmap() const;
-	std::shared_ptr<const model_texture_replace> get_replacement_textures() const;
+	const std::shared_ptr<const model_texture_replace>& get_replacement_textures() const;
 	const team_color& get_team_color() const;
 	const vec3d& get_clip_plane_pos() const;
 	const vec3d& get_clip_plane_normal() const;
@@ -301,6 +308,42 @@ public:
 	void render_all(gr_zbuffer_type depth_mode = ZBUFFER_TYPE_DEFAULT);
 };
 
+// Adds the effect of the render flags that ships, props, weapons, asteroids and raw POFs have in common.
+// Call this after set_flags() and set_debug_flags(), because it keeps the flags that are already set.
+template <typename T>
+void model_render_add_object_flags(model_render_params* params, const flagset<T>& flags)
+{
+	uint64_t render_flags = params->get_model_flags();
+	uint debug_flags = params->get_debug_flags();
+
+	if (flags[T::Render_without_light])
+		render_flags |= MR_NO_LIGHTING;
+	if (flags[T::Glowmaps_disabled])
+		render_flags |= MR_NO_GLOWMAPS;
+	if (flags[T::Render_full_detail])
+		render_flags |= MR_FULL_DETAIL;
+	if (flags[T::Draw_as_wireframe]) {
+		render_flags |= MR_SHOW_OUTLINE_HTL | MR_NO_POLYS | MR_NO_TEXTURING;
+		params->set_color(Wireframe_color);
+	}
+
+	if (flags[T::Render_without_diffuse])
+		debug_flags |= MR_DEBUG_NO_DIFFUSE;
+	if (flags[T::Render_without_glowmap])
+		debug_flags |= MR_DEBUG_NO_GLOW;
+	if (flags[T::Render_without_normalmap])
+		debug_flags |= MR_DEBUG_NO_NORMAL;
+	if (flags[T::Render_without_ambientmap])
+		debug_flags |= MR_DEBUG_NO_AMBIENT;
+	if (flags[T::Render_without_specmap])
+		debug_flags |= MR_DEBUG_NO_SPEC;
+	if (flags[T::Render_without_reflectmap])
+		debug_flags |= MR_DEBUG_NO_REFLECT;
+
+	params->set_flags(render_flags);
+	params->set_debug_flags(debug_flags);
+}
+
 void model_render_only_glowpoint_lights(const model_render_params* interp, int model_num, int model_instance_num, const matrix* orient, const vec3d* pos);
 float model_render_get_point_activation(const glow_point_bank* bank, const glow_point_bank_override* gpo);
 void model_render_glowpoint_add_light(int point_num, const vec3d* pos, const matrix* orient, const glow_point_bank* bank, const glow_point_bank_override* gpo, const polymodel* pm, const polymodel_instance* pmi, const ship* shipp);
@@ -310,11 +353,50 @@ void model_render_queue(const model_render_params* render_info, model_draw_list*
 void model_render_queue(const model_render_params* render_info, model_draw_list* scene, int model_num, int model_instance_num, const matrix* orient, const vec3d* pos);
 void submodel_render_immediate(const model_render_params* render_info, const polymodel* pm, const polymodel_instance* pmi, int submodel_num, const matrix* orient, const vec3d* pos);
 void submodel_render_queue(const model_render_params* render_info, model_draw_list* scene, const polymodel* pm, const polymodel_instance* pmi, int submodel_num, const matrix* orient, const vec3d* pos);
+// The inputs of model_render_resolve_material() that do not come from the render parameters
+struct model_material_context {
+	int detail_level = 0;
+	int elapsed_time = 0;            // see model_render_determine_elapsed_time()
+	bool set_textures = true;        // false if the geometry has no texture coordinates or the draw has no textures
+	bool transparent_buffer = false; // the geometry is in the transparent buffer of the submodel (VB_FLAG_TRANS)
+	bool thruster = false;           // the geometry is a thruster that the render parameters make visible
+};
+
+/**
+ * @brief Selects the textures, the color, the blend mode and the depth mode for one texture map of a model.
+ *
+ * The function draws nothing and changes only the material, so it is also safe for objects that are not on the screen.
+ *
+ * @param material Must already have the settings that apply to the full model, for example the alpha multiplier
+ * @param tmap_num Index into polymodel::maps
+ * @return false if this part of the model is not visible. The material then has no useful content.
+ */
+bool model_render_resolve_material(model_material* material, const model_render_params* interp, const polymodel* pm, int tmap_num, const model_material_context& context);
+/**
+ * @brief Applies the render parameters that a full model and a single submodel (debris) use in the same way.
+ *
+ * These are the clip plane, the team color, the animated effect and the lighting switch.
+ */
+void model_render_init_submodel_material(model_material* material, const model_render_params* interp);
+
+/**
+ * @brief Applies the render parameters of a full model that are the same for all its texture maps.
+ *
+ * Like model_render_resolve_material(), this draws nothing.
+ */
+void model_render_init_model_material(model_material* material, const model_render_params* interp);
+
+// Returns the time in milliseconds since the texture animations of the object started
+int model_render_determine_elapsed_time(int objnum, uint64_t flags);
+float model_render_determine_light_factor(const model_render_params* interp, const vec3d* pos, uint64_t flags);
 void model_render_buffers(model_draw_list* scene, model_material* rendering_material, const model_render_params* interp, const vertex_buffer* buffer, const polymodel* pm, int mn, int detail_level, uint tmap_flags);
 bool model_render_check_detail_box(const vec3d* view_pos, const polymodel* pm, int submodel_num, uint64_t flags);
 void model_render_arc(const vec3d* v1, const vec3d* v2, const SCP_vector<vec3d> *persistent_arc_points, const color* primary, const color* secondary, float arc_width, ubyte depth_limit);
 void model_render_insignias(const insignia_draw_data* insignia);
 void model_render_set_wireframe_color(const color* clr);
+
+// Draws the lines for the MR_DEBUG_ flags. model_render_immediate() also calls this, but model_render_queue() does not.
+void model_render_debug(int model_num, const matrix* orient, const vec3d* pos, uint64_t flags, uint debug_flags, int objnum, int detail_level_locked);
 float model_render_determine_depth(int obj_num, int model_num, const matrix* orient, const vec3d* pos, int detail_level_locked, const vec3d* eye_pos = nullptr);
 int model_render_determine_detail(float depth, int model_num, int detail_level_locked);
 bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int y2, float zoom, bool lighting, int class_idx, const matrix* orient, const SCP_string& pof_filename = "", float closeup_zoom = 0, const vec3d* closeup_pos = &vmd_zero_vector, const SCP_string& tcolor = "", const SCP_vector<SCP_string>& destroyed_subsystems = SCP_vector<SCP_string>());

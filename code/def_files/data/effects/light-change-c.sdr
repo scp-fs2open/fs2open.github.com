@@ -1,0 +1,60 @@
+#include "direct-light.sdr"
+
+// Compares the light estimate with the estimate for the lights of the last frame. The denoiser then knows where the lights
+// changed. This needs the time of all lights, so it calculates only the first pixel with a surface in each 2x2 block.
+// lightChange() in denoise-temporal-c.sdr finds the value for the other pixels. Both use the same order of the pixels.
+
+// direct-light-c.sdr wrote the estimates. This pass writes the alpha.
+layout(set = 1, binding = 13, rgba16f) uniform image2D diffuseEstimate;
+layout(set = 1, binding = 14, rgba16f) uniform image2D specularEstimate;
+
+uint getPreviousLight(LightList list, uint n)
+{
+	if (list.all || n < previousDirectionalCount) {
+		return lightCount + n;
+	}
+	return gridData[list.first + list.count + n - previousDirectionalCount];
+}
+
+// How much the estimate changed because of the lights: 0 is no change, and 1 is a new light on a dark surface
+float lightChange(vec3 estimate, vec3 previous)
+{
+	return luminance(abs(estimate - previous)) / luminance(max(estimate, previous));
+}
+
+void main()
+{
+	ivec2 pixel;
+	bool found = false;
+	for (int i = 0; i < 4 && !found; ++i) {
+		pixel = ivec2(gl_GlobalInvocationID.xy) * 2 + ivec2(i & 1, i >> 1);
+		found = all(lessThan(pixel, ivec2(outputSize))) && texelFetch(gbuffer[1], pixel, 0).z != 0.0;
+	}
+	vec3 direction;
+	RtSurface surface;
+	if (!found || !cameraRay(pixel, direction) || !fetchSurface(pixel, direction, surface)) {
+		return;
+	}
+
+	PtMaterial material = getMaterial(surface);
+	mat3 basis = ptBasis(material.normal);
+	PtBrdf brdf = ptGetBrdf(material, ptLocalView(-direction * basis));
+	LightList list = findLights(surface.position);
+	vec3 previousDiffuse;
+	vec3 previousSpecular;
+	constantLight(surface, previousDiffuse, previousSpecular);
+	for (uint n = 0u; n < previousDirectionalCount + list.previousCount; ++n) {
+		CenterLight center;
+		if (centerLight(surface, brdf, basis, getPreviousLight(list, n), center)) {
+			previousDiffuse += center.diffuse;
+			previousSpecular += center.specular;
+		}
+	}
+	previousDiffuse = min(previousDiffuse, vec3(65000.0));
+	previousSpecular = min(previousSpecular, vec3(65000.0));
+
+	vec3 diffuse = imageLoad(diffuseEstimate, pixel).rgb;
+	vec3 specular = imageLoad(specularEstimate, pixel).rgb;
+	imageStore(diffuseEstimate, pixel, vec4(diffuse, lightChange(diffuse, previousDiffuse)));
+	imageStore(specularEstimate, pixel, vec4(specular, lightChange(specular, previousSpecular)));
+}

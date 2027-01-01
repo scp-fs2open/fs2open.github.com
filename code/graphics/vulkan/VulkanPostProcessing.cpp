@@ -1,4 +1,7 @@
 #include "VulkanPostProcessing.h"
+#include "VulkanPostProcessingPathTracing.h"
+#include "VulkanPostProcessingLightTest.h"
+#include "VulkanPostProcessingRtDebug.h"
 
 #include <array>
 
@@ -42,6 +45,39 @@ VulkanPostProcessor* getPostProcessor()
 void setPostProcessor(VulkanPostProcessor* pp)
 {
 	g_postProcessor = pp;
+}
+
+VulkanPostProcessor::VulkanPostProcessor()
+	: m_rtDebug(std::make_unique<VulkanRtDebug>()), m_lightTest(std::make_unique<VulkanLightTest>()),
+	  m_pathTracing(std::make_unique<VulkanPathTracing>())
+{
+}
+
+VulkanPostProcessor::~VulkanPostProcessor() = default;
+
+void VulkanPostProcessor::executeRtDebug(vk::CommandBuffer cmd)
+{
+	m_rtDebug->execute(cmd);
+}
+
+void VulkanPostProcessor::renderDeferredLights(vk::CommandBuffer cmd)
+{
+	const LightTest lightTest = getLightTest();
+	const RasterLight rasterLight = m_pathTracing->prepare(cmd, lightTest);
+	DeferredLightList lights =
+		gatherDeferredLights(m_shadow.isInitialized() && Shadow_quality != ShadowQuality::Disabled, lightTest);
+	SCP_vector<RtLight> rtLights;
+	if (VulkanRaytracingManager::isHitDataWanted()) {
+		rtLights = getRtLights(lights);
+	}
+
+	selectRasterLights(lights, rasterLight);
+	const vk::ImageView ssao =
+		rasterLight == RasterLight::None ? vk::ImageView() : m_cortao.execute(cmd, m_upscalerActive);
+	m_lighting.render(cmd, ssao, lights);
+
+	m_lightTest->execute(cmd, rtLights);
+	m_pathTracing->execute(cmd, rtLights);
 }
 
 bool VulkanPostProcessor::init(vk::Device device, vk::PhysicalDevice physDevice,
@@ -356,6 +392,10 @@ bool VulkanPostProcessor::init(vk::Device device, vk::PhysicalDevice physDevice,
 	m_fog.init(m_ctx, m_sceneColor, m_sceneDepth, m_sceneDepthCopy, m_deferred);
 	m_motionVectors.init(m_ctx);
 	m_upscaler.init(m_ctx);
+	m_bindlessDebug.init(m_ctx);
+	m_rtDebug->init(m_ctx, m_sceneColor, m_deferred);
+	m_lightTest->init(m_ctx, m_sceneColor, m_deferred);
+	m_pathTracing->init(m_ctx, m_sceneColor, m_deferred, m_motionVectors.drawnMotion());
 
 	// Initialize MSAA resources if MSAA is enabled and G-buffer is ready
 	if (m_deferred.isInitialized() && Cmdline_msaa_enabled > 0) {
@@ -376,6 +416,10 @@ void VulkanPostProcessor::shutdown()
 	if (m_ctx.device) {
 		m_ctx.device.waitIdle();
 
+		m_pathTracing->shutdown();
+		m_lightTest->shutdown();
+		m_rtDebug->shutdown();
+		m_bindlessDebug.shutdown();
 		m_upscaler.destroyTargets();
 		m_motionVectors.shutdown();
 		m_fog.shutdown();
@@ -966,6 +1010,13 @@ void VulkanPostProcessor::blitToSwapChain(vk::CommandBuffer cmd)
 		texArrayInfos[0].imageView = m_ldr.postEffectsApplied() ? m_ldr.luminanceView()
 		                            : useLdr ? m_ldr.ldrView()
 		                            : postProcessInput().view;
+		if (m_bindlessDebug.outputView()) {
+			texArrayInfos[0].imageView = m_bindlessDebug.outputView();
+		} else if (m_rtDebug->outputView()) {
+			texArrayInfos[0].imageView = m_rtDebug->outputView();
+		} else if (m_lightTest->outputView()) {
+			texArrayInfos[0].imageView = m_lightTest->outputView();
+		}
 		writer.setImageArray(MaterialBinding::TextureArray, texArrayInfos);
 	}
 

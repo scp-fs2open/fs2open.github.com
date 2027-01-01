@@ -41,6 +41,7 @@ matrix4 Shadow_view_matrix_light;
 matrix4 Shadow_view_matrix_render;
 
 vec3d Shadow_rt_tlas_origin = vmd_zero_vector;
+static const shadow_cockpit_pass* Current_cockpit_pass = nullptr;
 
 vec3d shadow_rt_relative(const vec3d& world_pos)
 {
@@ -1306,23 +1307,20 @@ void shadow_cascade_params_bind(int cascade_offset, int cascade_count) {
 	shadow_cascade_params_bind(cascade_offset, cascade_count, shadow_ray_params{shadow_rt_relative(Eye_position)});
 }
 
-shadow_ray_params shadow_ray_params_cockpit(const object* viewer) {
-	shadow_ray_params ray{shadow_rt_relative(viewer->pos)};
-	vm_vec_add2(&ray.view_origin, &leaning_position);
-	return ray;
+shadow_cockpit_pass::shadow_cockpit_pass(const shadow_ray_params& ray_in) : ray(ray_in)
+{
+	Assertion(Current_cockpit_pass == nullptr, "The cockpit pass is already active.");
+	Current_cockpit_pass = this;
 }
 
-// The ray origin and cull mask of the current deferred lighting pass: the cockpit pass or the
-// main scene pass.
-static shadow_ray_params shadow_ray_params_deferred() {
-	if (Lighting_mode == lighting_mode::COCKPIT && Viewer_obj != nullptr) {
-		shadow_ray_params ray = shadow_ray_params_cockpit(Viewer_obj);
-		if (ship_render_player_ship_casts_shadow_on_cockpit()) {
-			ray.cull_mask = TLAS_MASK_ALL;
-		}
-		return ray;
-	}
-	return shadow_ray_params{shadow_rt_relative(Eye_position)};
+shadow_cockpit_pass::~shadow_cockpit_pass()
+{
+	Current_cockpit_pass = nullptr;
+}
+
+shadow_ray_params shadow_ray_params_deferred() {
+	return Current_cockpit_pass != nullptr ? Current_cockpit_pass->ray
+										   : shadow_ray_params{shadow_rt_relative(Eye_position)};
 }
 
 void shadow_cascade_params_bind_deferred() {

@@ -10,6 +10,8 @@
 
 #include <array>
 
+class model_draw_list;
+class model_render_params;
 class object;
 class ship_subsys;
 
@@ -48,6 +50,11 @@ class FredRenderer: public QObject {
 	float _devicePixelRatio = 1.0f;
 	float labelFontScale();
 
+	// The denoiser of the path tracer adds the frames together, but the editor draws only after a change. This is the
+	// number of frames to draw without a change.
+	int _framesToConverge = 0;
+	void continuePathTracing();
+
  public:
 	explicit FredRenderer(os::Viewport* targetView);
 	~FredRenderer() override;
@@ -71,8 +78,17 @@ class FredRenderer: public QObject {
 	// True if the editor shows this object's model: the view filters, the hidden flag and the
 	// layer filter all permit it. The model pass and the shadow pass both use it.
 	bool isModelShown(object* objp);
-	void render_one_model_htl(object* objp, int cur_object_index);
-	void render_models(int cur_object_index);
+	// True if the editor draws the polygons of this object's model, and not only its outline or a sphere
+	bool isModelSolid(object* objp);
+	// Sets the parameters for the polygons of the object's model. Returns false if isModelSolid() is
+	// false, or if the object is not a ship, a player start or a prop.
+	bool setModelParams(object* objp, model_render_params* params);
+	void render_one_model_htl(object* objp, int cur_object_index, bool solidModels);
+	// solidModels: also draw the polygons of the models. False if the deferred pass draws them.
+	void render_models(int cur_object_index, bool solidModels);
+	// The two parts of the deferred pass. Path tracing needs this pass. The scene must exist until the second part ends.
+	void render_deferred_models(model_draw_list& scene);
+	static void render_transparent_models(model_draw_list& scene);
 	void render_volumetric_overlay();
 	void freeVolumetricModel();
 	void render_frame(int cur_object_index,
@@ -83,6 +99,8 @@ class FredRenderer: public QObject {
 
  signals:
 	void scheduleUpdate();
+	//! Asks for one more frame without a change of the scene
+	void continueUpdate();
 };
 
 } // namespace fso::fred

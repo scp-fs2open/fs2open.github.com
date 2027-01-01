@@ -18,6 +18,7 @@
 #include "lighting/lighting.h"
 #include "lighting/lighting_profiles.h"
 #include "math/vecmat.h"
+#include "mod_table/mod_table.h"
 #include "model/modelrender.h"
 #include "render/3d.h"
 #include "options/Option.h"
@@ -581,6 +582,20 @@ void light_add_cone(const vec3d *pos, const vec3d *dir, float angle, float inner
 	l.source_radius = MAX(0.0f,source_radius);
 
 	Lights.push_back(l);
+}
+
+float light_get_deferred_boost(Light_Type type)
+{
+	constexpr float LOCAL_LIGHT_BOOST = 2.0f;
+
+	switch (type) {
+	case Light_Type::Point:
+	case Light_Type::Tube:
+	case Light_Type::Cone:
+		return Boost_deferred_local_lights ? LOCAL_LIGHT_BOOST : 1.0f;
+	default:
+		return 1.0f;
+	}
 }
 
 bool light_compare_by_type(const light &a, const light &b)

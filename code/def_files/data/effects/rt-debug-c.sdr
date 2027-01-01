@@ -1,0 +1,120 @@
+#include "rt-debug.sdr"
+
+// Shows the surface data of camera rays, of the G-buffer, or the difference between them. The C++ side is
+// VulkanPostProcessingRtDebug.cpp.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// These values must match VulkanRtDebugPass.h
+#define SOURCE_TRACED 0
+#define SOURCE_GBUFFER 1
+#define SOURCE_DIFFERENCE 2
+
+// These values must match VulkanPostProcessingRtDebug.cpp
+#define CLASS_EMPTY 0
+#define CLASS_RASTER_ONLY 1
+#define CLASS_TRACED_ONLY 2
+#define CLASS_DEPTH 3
+#define CLASS_MATCH 4
+#define CLASS_COUNT 5
+
+#define CHANNEL_COUNT 7
+#define LIMIT_COUNT 3
+#define FIRST_CHANNEL_COUNTER (CLASS_COUNT * 2)
+
+float maxComponent(vec3 v)
+{
+	return max(v.x, max(v.y, v.z));
+}
+
+void countError(int index, float error, vec3 limits)
+{
+	for (int i = 0; i < LIMIT_COUNT; ++i) {
+		// A NaN is an error too
+		if (!(error <= limits[i])) {
+			atomicAdd(counters[FIRST_CHANNEL_COUNTER + index * LIMIT_COUNT + i], 1u);
+		}
+	}
+}
+
+int compareSurfaces(ivec2 pixel, Surface raster, Surface traced)
+{
+	int result = CLASS_EMPTY;
+	if (raster.valid && traced.valid) {
+		result = sameDepth(pixel, raster, traced) ? CLASS_MATCH : CLASS_DEPTH;
+	} else if (raster.valid) {
+		result = CLASS_RASTER_ONLY;
+	} else if (traced.valid) {
+		result = CLASS_TRACED_ONLY;
+	}
+
+	bool edge = isEdge(pixel);
+	atomicAdd(counters[result + (edge ? CLASS_COUNT : 0)], 1u);
+	if (result == CLASS_MATCH && !edge) {
+		vec3 factors = abs(raster.factors - traced.factors);
+		float cosine = clamp(dot(normalize(raster.normal), traced.normal), -1.0, 1.0);
+		countError(0, maxComponent(abs(linear_to_srgb(raster.albedo) - linear_to_srgb(traced.albedo))), vec3(0.02, 0.05, 0.15));
+		countError(1, degrees(acos(cosine)), vec3(2.0, 8.0, 25.0));
+		// The target has 8 bits for a linear value
+		countError(2, maxComponent(abs(raster.specular - traced.specular)), vec3(0.01, 0.03, 0.1));
+		countError(3, maxComponent(abs(linear_to_srgb(raster.emissive) - linear_to_srgb(traced.emissive))), vec3(0.02, 0.05, 0.15));
+		countError(4, factors.x, vec3(0.02, 0.05, 0.15));
+		countError(5, factors.y, vec3(0.02, 0.05, 0.15));
+		countError(6, factors.z, vec3(0.02, 0.05, 0.15));
+	}
+	return result;
+}
+
+vec3 selectChannel(Surface surface)
+{
+	switch (channel) {
+	case 1:
+		return linear_to_srgb(surface.albedo);
+	case 2:
+		return surface.normal * 0.5 + 0.5;
+	case 3:
+		return linear_to_srgb(surface.specular);
+	case 4:
+		return linear_to_srgb(surface.emissive);
+	default:
+		return surface.factors;
+	}
+}
+
+void main()
+{
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, ivec2(outputSize)))) {
+		return;
+	}
+
+	vec3 direction;
+	vec3 color = vec3(0.0, 0.0, 0.2);
+	if (cameraRay(pixel, direction)) {
+		if (source == SOURCE_DIFFERENCE) {
+			Surface raster = fetchRaster(pixel);
+			Surface traced = trace(direction);
+			switch (compareSurfaces(pixel, raster, traced)) {
+			case CLASS_RASTER_ONLY:
+				color = vec3(1.0, 0.0, 1.0);
+				break;
+			case CLASS_TRACED_ONLY:
+				color = vec3(0.0, 1.0, 1.0);
+				break;
+			case CLASS_DEPTH:
+				color = vec3(1.0, 1.0, 0.0);
+				break;
+			case CLASS_MATCH:
+				color = abs(selectChannel(raster) - selectChannel(traced)) * 4.0;
+				break;
+			default:
+				break;
+			}
+		} else {
+			Surface surface = source == SOURCE_GBUFFER ? fetchRaster(pixel) : trace(direction);
+			if (surface.valid) {
+				color = selectChannel(surface);
+			}
+		}
+	}
+	imageStore(outputImage, pixel, vec4(color, 1.0));
+}

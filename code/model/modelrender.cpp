@@ -40,6 +40,7 @@
 #include "weapon/weapon.h"
 
 #include <algorithm>
+#include <array>
 
 extern int Model_texturing;
 extern int Model_polys;
@@ -51,8 +52,6 @@ color Wireframe_color;
 int Lab_object_detail_level = -1; // Used to display the detail level in the lab
 
 extern void interp_generate_arc_segment(SCP_vector<vec3d> &arc_segment_points, const vec3d *v1, const vec3d *v2, ubyte depth_limit, ubyte depth);
-
-int model_render_determine_elapsed_time(int objnum, uint64_t flags);
 
 SCP_unordered_map<cached_ui_render_instance_key, cached_ui_render_instance_entry, cached_ui_render_instance_key_hash> Cached_ui_render_instance_cache;
 int Ui_render_instance_cache_last_processed_framecount = -1;
@@ -295,12 +294,22 @@ int model_render_params::get_forced_bitmap() const
 	return Forced_bitmap; 
 }
 
+void model_render_params::set_base_texture_override(int bitmap)
+{
+	Base_texture_override = bitmap;
+}
+
+const std::optional<int>& model_render_params::get_base_texture_override() const
+{
+	return Base_texture_override;
+}
+
 int model_render_params::get_insignia_bitmap() const
 { 
 	return Insignia_bitmap; 
 }
 
-std::shared_ptr<const model_texture_replace> model_render_params::get_replacement_textures() const
+const std::shared_ptr<const model_texture_replace>& model_render_params::get_replacement_textures() const
 { 
 	return Replacement_textures; 
 }
@@ -1017,11 +1026,204 @@ int model_render_determine_detail(float depth, int model_num, int detail_level_l
 	}
 }
 
+// Selects the texture for one map type of a model, after replacement and animation. Returns -1 if there is no texture.
+static int resolve_texture(const model_render_params* interp, const texture_info& model_texture, int tmap_num,
+	int map_type, int elapsed_time)
+{
+	const auto& replacements = interp->get_replacement_textures();
+	if (replacements != nullptr) {
+		const int replacement = (*replacements)[tmap_num * TM_NUM_TYPES + map_type];
+		// any replacement but -1 overrides the model's texture; REPLACE_WITH_INVISIBLE gives an empty texture_info
+		if (replacement != -1) {
+			const texture_info replacement_texture(replacement);
+			return model_interp_get_texture(&replacement_texture, elapsed_time);
+		}
+	}
+
+	// shockwaves are special, their current frame has to come out of the shockwave code to get the timing correct
+	const int obj_num = interp->get_object_number();
+	if ((map_type == TM_BASE_TYPE || map_type == TM_GLOW_TYPE) && obj_num >= 0 &&
+		Objects[obj_num].type == OBJ_SHOCKWAVE && model_texture.GetNumFrames() > 1) {
+		return model_texture.GetTexture() + shockwave_get_framenum(Objects[obj_num].instance, model_texture.GetTexture());
+	}
+
+	return model_interp_get_texture(&model_texture, elapsed_time);
+}
+
+void model_render_init_submodel_material(model_material* material, const model_render_params* interp)
+{
+	if (interp->is_clip_plane_set()) {
+		material->set_clip_plane(interp->get_clip_plane_normal(), interp->get_clip_plane_pos());
+	}
+
+	if (interp->is_team_color_set()) {
+		material->set_team_color(interp->get_team_color());
+	}
+
+	if (interp->get_animated_effect_num() >= 0) {
+		material->set_animated_effect(interp->get_animated_effect_num(), interp->get_animated_effect_timer());
+	}
+
+	material->set_lighting(!(interp->get_model_flags() & MR_NO_LIGHTING));
+}
+
+void model_render_init_model_material(model_material* material, const model_render_params* interp)
+{
+	const uint64_t model_flags = interp->get_model_flags();
+
+	model_render_init_submodel_material(material, interp);
+
+	material->set_texture_addressing((model_flags & MR_FORCE_CLAMP) ? TMAP_ADDRESS_CLAMP : TMAP_ADDRESS_WRAP);
+
+	if (model_flags & MR_DESATURATED) {
+		material->set_desaturation(true);
+	}
+
+	if (interp->is_alpha_mult_set()) {
+		material->set_alpha_mult(interp->get_alpha_mult());
+	}
+
+	material->set_color(interp->get_color());
+
+	material->set_cull_mode(!(model_flags & (MR_NO_CULL | MR_ALL_XPARENT)) && interp->get_warp_bitmap() < 0);
+}
+
+bool model_render_resolve_material(model_material* material, const model_render_params* interp, const polymodel* pm,
+	int tmap_num, const model_material_context& context)
+{
+	Assertion(tmap_num >= 0 && tmap_num < MAX_MODEL_TEXTURES, "Invalid texture map index %d for model %s!", tmap_num,
+		pm->filename);
+
+	const uint64_t model_flags = interp->get_model_flags();
+	const uint debug_flags = interp->get_debug_flags();
+	const bool no_texturing = (model_flags & MR_NO_TEXTURING) != 0;
+	const texture_map& tmap = pm->maps[tmap_num];
+
+	int forced_texture = -2;
+	float forced_alpha = 1.0f;
+	bool forced_blending = false;
+
+	if (interp->get_forced_bitmap() >= 0) {
+		forced_texture = interp->get_forced_bitmap();
+	} else if (interp->get_warp_bitmap() >= 0) {
+		forced_texture = interp->get_warp_bitmap();
+		forced_alpha = interp->get_warp_alpha();
+		forced_blending = true;
+	} else if (context.thruster) {
+		const auto& thruster = interp->get_thruster_info();
+		forced_texture = (thruster.primary_bitmap >= 0 && thruster.length.xyz.z > 0.0f) ? thruster.primary_bitmap : -1;
+		forced_alpha = 1.2f;
+		forced_blending = true;
+	} else if (model_flags & MR_ALL_XPARENT) {
+		forced_alpha = interp->get_alpha();
+		forced_blending = true;
+	}
+
+	std::array<int, TM_NUM_TYPES> textures;
+	textures.fill(-1);
+	float alpha = 1.0f;
+
+	if (forced_texture != -2) {
+		textures[TM_BASE_TYPE] = forced_texture;
+		alpha = forced_alpha;
+
+		if (interp->get_warp_bitmap() >= 0) {
+			textures[TM_GLOW_TYPE] = forced_texture;
+		}
+	} else if (!no_texturing) {
+		const auto resolve = [&](int map_type) {
+			return resolve_texture(interp, tmap.textures[map_type], tmap_num, map_type, context.elapsed_time);
+		};
+
+		const auto& replacements = interp->get_replacement_textures();
+		if (replacements != nullptr &&
+			(*replacements)[tmap_num * TM_NUM_TYPES + TM_BASE_TYPE] == REPLACE_WITH_INVISIBLE) {
+			return false;
+		}
+
+		if (interp->get_base_texture_override()) {
+			texture_info base = tmap.textures[TM_BASE_TYPE];
+			base.SetTexture(*interp->get_base_texture_override());
+			textures[TM_BASE_TYPE] = resolve_texture(interp, base, tmap_num, TM_BASE_TYPE, context.elapsed_time);
+		} else {
+			textures[TM_BASE_TYPE] = resolve(TM_BASE_TYPE);
+		}
+
+		if (textures[TM_BASE_TYPE] < 0) {
+			return false;
+		}
+
+		if (!(model_flags & MR_NO_GLOWMAPS)) {
+			textures[TM_GLOW_TYPE] = resolve(TM_GLOW_TYPE);
+		}
+		if (!(debug_flags & MR_DEBUG_NO_SPEC)) {
+			textures[TM_SPECULAR_TYPE] = resolve(TM_SPECULAR_TYPE);
+		}
+		textures[TM_SPEC_GLOSS_TYPE] = resolve(TM_SPEC_GLOSS_TYPE);
+
+		if (context.detail_level < 2 || Detail.detail_distance > 2) {
+			if (debug_flags & MR_DEBUG_NO_DIFFUSE)
+				textures[TM_BASE_TYPE] = -1;
+			if (debug_flags & MR_DEBUG_NO_GLOW)
+				textures[TM_GLOW_TYPE] = -1;
+			if (debug_flags & MR_DEBUG_NO_REFLECT)
+				textures[TM_SPEC_GLOSS_TYPE] = -1;
+			if (!(debug_flags & MR_DEBUG_NO_MISC))
+				textures[TM_MISC_TYPE] = resolve(TM_MISC_TYPE);
+			if (!(debug_flags & MR_DEBUG_NO_NORMAL) && Detail.lighting > 0)
+				textures[TM_NORMAL_TYPE] = resolve(TM_NORMAL_TYPE);
+			if (!(debug_flags & MR_DEBUG_NO_AMBIENT) && Detail.lighting > 0)
+				textures[TM_AMBIENT_TYPE] = resolve(TM_AMBIENT_TYPE);
+			if (!(debug_flags & MR_DEBUG_NO_HEIGHT) && Detail.lighting > 1)
+				textures[TM_HEIGHT_TYPE] = resolve(TM_HEIGHT_TYPE);
+		}
+	} else {
+		alpha = forced_alpha;
+	}
+
+	if (textures[TM_BASE_TYPE] == -1 && !no_texturing && !(debug_flags & MR_DEBUG_NO_DIFFUSE)) {
+		return false;
+	}
+
+	const bool alpha_mult = material->is_alpha_mult_active() && !(model_flags & MR_SKYBOX);
+	const bool use_blending = tmap.is_transparent || context.transparent_buffer || alpha_mult || forced_blending;
+
+	// trying to get transparent textures-Bobboau
+	if (tmap.is_transparent) {
+		// for special shockwave/warp map usage
+		alpha = (interp->get_warp_alpha() != -1.0f) ? interp->get_warp_alpha() : 0.8f;
+	}
+
+	const bool use_depth_test = use_blending || !(model_flags & (MR_NO_ZBUFFER | MR_ALL_XPARENT));
+	const gr_zbuffer_type depth_mode = material_determine_depth_mode(use_depth_test, use_blending);
+	const gr_alpha_blend blend_mode = alpha_mult
+		? ALPHA_BLEND_PREMULTIPLIED
+		: model_render_determine_blend_mode(textures[TM_BASE_TYPE], use_blending);
+
+	material->set_depth_mode(depth_mode);
+	material->set_blend_mode(depth_mode == ZBUFFER_TYPE_FULL ? ALPHA_BLEND_NONE : blend_mode);
+
+	color clr = interp->get_color();
+	model_render_determine_color(&clr, alpha, blend_mode, no_texturing, material->is_desaturated());
+	material->set_color(clr);
+
+	if (context.set_textures) {
+		if (textures[TM_BASE_TYPE] >= 0 && bm_has_alpha_channel(textures[TM_BASE_TYPE])) {
+			material->set_texture_type(material::TEX_TYPE_XPARENT);
+		}
+
+		for (int map_type = 0; map_type < TM_NUM_TYPES; ++map_type) {
+			material->set_texture_map(map_type, textures[map_type]);
+		}
+	}
+
+	return true;
+}
+
 void model_render_buffers(model_draw_list* scene, model_material *rendering_material, const model_render_params* interp, const vertex_buffer *buffer, const polymodel *pm, int mn, int detail_level, uint tmap_flags)
 {
 	bsp_info *submodel = nullptr;
 	const uint64_t model_flags = interp->get_model_flags();
-	const uint debug_flags = interp->get_debug_flags();
 	const int obj_num = interp->get_object_number();
 
 	Assert(buffer != nullptr);
@@ -1053,221 +1255,16 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 		return;
 	}
 
-	int elapsed_time = model_render_determine_elapsed_time(obj_num, model_flags);
+	model_material_context context;
+	context.detail_level = detail_level;
+	context.elapsed_time = model_render_determine_elapsed_time(obj_num, model_flags);
+	context.set_textures = (tmap_flags & TMAP_FLAG_TEXTURED) && (buffer->flags & VB_FLAG_UV1);
+	context.transparent_buffer = (buffer->flags & VB_FLAG_TRANS) != 0;
+	context.thruster = render_as_thruster;
 
-	texture_info tex_replace[TM_NUM_TYPES];
-
-	int no_texturing = model_flags & MR_NO_TEXTURING;
-
-	int forced_texture = -2;
-	float forced_alpha = 1.0f;
-	int forced_blend_filter = GR_ALPHABLEND_NONE;
-
-	if ( interp->get_forced_bitmap() >= 0 ) {
-		forced_texture = interp->get_forced_bitmap();
-	} else if ( interp->get_warp_bitmap() >= 0 ) {
-		forced_texture = interp->get_warp_bitmap();
-		forced_alpha = interp->get_warp_alpha();
-		forced_blend_filter = GR_ALPHABLEND_FILTER;
-	} else if ( render_as_thruster ) {
-		if ( ( interp->get_thruster_info().primary_bitmap >= 0 ) && ( interp->get_thruster_info().length.xyz.z > 0.0f ) ) {
-			forced_texture = interp->get_thruster_info().primary_bitmap;
-		} else {
-			forced_texture = -1;
-		}
-
-		forced_alpha = 1.2f;
-		forced_blend_filter = GR_ALPHABLEND_FILTER;
-	} else if ( model_flags & MR_ALL_XPARENT ) {
-		forced_alpha = interp->get_alpha();
-		forced_blend_filter = GR_ALPHABLEND_FILTER;
-	}
-
-	int texture_maps[TM_NUM_TYPES] = { -1 };
-	size_t buffer_size = buffer->tex_buf.size();
-	const auto& replacement_textures = interp->get_replacement_textures();
-
-	for ( size_t i = 0; i < buffer_size; i++ ) {
-		int tmap_num = buffer->tex_buf[i].texture;
-		auto tmap = &pm->maps[tmap_num];
-		int rt_begin_index = tmap_num*TM_NUM_TYPES;
-		float alpha = 1.0f;
-
-		texture_maps[TM_BASE_TYPE] = -1;
-		texture_maps[TM_GLOW_TYPE] = -1;
-		texture_maps[TM_SPECULAR_TYPE] = -1;
-		texture_maps[TM_NORMAL_TYPE] = -1;
-		texture_maps[TM_HEIGHT_TYPE] = -1;
-		texture_maps[TM_MISC_TYPE] = -1;
-		texture_maps[TM_SPEC_GLOSS_TYPE] = -1;
-		texture_maps[TM_AMBIENT_TYPE] = -1;
-
-		if (forced_texture != -2) {
-			texture_maps[TM_BASE_TYPE] = forced_texture;
-			alpha = forced_alpha;
-
-			if (interp->get_warp_bitmap() >= 0) {
-				texture_maps[TM_GLOW_TYPE] = forced_texture;
-			}
-			
-		} else if ( !no_texturing ) {
-			// pick the texture, animating it if necessary
-			if ( (replacement_textures != nullptr) && ((*replacement_textures)[rt_begin_index + TM_BASE_TYPE] == REPLACE_WITH_INVISIBLE) ) {
-				// invisible textures aren't rendered, but we still have to skip assigning the underlying model texture
-				texture_maps[TM_BASE_TYPE] = -1;
-			} else if ( (replacement_textures != nullptr) && ((*replacement_textures)[rt_begin_index + TM_BASE_TYPE] >= 0) ) {
-				// an underlying texture is replaced with a real new texture
-				tex_replace[TM_BASE_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_BASE_TYPE]);
-				texture_maps[TM_BASE_TYPE] = model_interp_get_texture(&tex_replace[TM_BASE_TYPE], elapsed_time);
-			} else if ( (obj_num >= 0) && (Objects[obj_num].type == OBJ_SHOCKWAVE) && (tmap->textures[TM_BASE_TYPE].GetNumFrames() > 1) ) {
-				// shockwaves are special, their current frame has to come out of the shockwave code to get the timing correct
-				texture_maps[TM_BASE_TYPE] = tmap->textures[TM_BASE_TYPE].GetTexture() + shockwave_get_framenum(Objects[obj_num].instance, tmap->textures[TM_BASE_TYPE].GetTexture());
-			} else {
-				// we just use the underlying texture
-				texture_maps[TM_BASE_TYPE] = model_interp_get_texture(&tmap->textures[TM_BASE_TYPE], elapsed_time);
-			}
-
-			if ( texture_maps[TM_BASE_TYPE] < 0 ) {
-				continue;
-			}
-
-			// doing glow maps?
-			if ( !(model_flags & MR_NO_GLOWMAPS) ) {
-				auto tglow = &tmap->textures[TM_GLOW_TYPE];
-
-				// any replacement but -1 overrides the model's texture; REPLACE_WITH_INVISIBLE gives an empty texture_info
-				if ( (replacement_textures != nullptr) && ((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE] != -1) ) {
-					tex_replace[TM_GLOW_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE]);
-					texture_maps[TM_GLOW_TYPE] = model_interp_get_texture(&tex_replace[TM_GLOW_TYPE], elapsed_time);
-				} else if (tglow->GetTexture() >= 0) {
-					// shockwaves are special, their current frame has to come out of the shockwave code to get the timing correct
-					if ( (obj_num >= 0) && (Objects[obj_num].type == OBJ_SHOCKWAVE) && (tglow->GetNumFrames() > 1) ) {
-						texture_maps[TM_GLOW_TYPE] = tglow->GetTexture() + shockwave_get_framenum(Objects[obj_num].instance, tglow->GetTexture());
-					} else {
-						texture_maps[TM_GLOW_TYPE] = model_interp_get_texture(tglow, elapsed_time);
-					}
-				}
-			}
-
-			if (!(debug_flags & MR_DEBUG_NO_SPEC)) {
-				if (replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE] != -1) {
-					tex_replace[TM_SPECULAR_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE]);
-					texture_maps[TM_SPECULAR_TYPE] = model_interp_get_texture(&tex_replace[TM_SPECULAR_TYPE], elapsed_time);
-				}
-				else {
-					texture_maps[TM_SPECULAR_TYPE] = model_interp_get_texture(&tmap->textures[TM_SPECULAR_TYPE], elapsed_time);
-				}
-			}
-
-			if ( replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE] != -1 ) {
-				tex_replace[TM_SPEC_GLOSS_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE]);
-				texture_maps[TM_SPEC_GLOSS_TYPE] = model_interp_get_texture(&tex_replace[TM_SPEC_GLOSS_TYPE], elapsed_time);
-			} else {
-				texture_maps[TM_SPEC_GLOSS_TYPE] = model_interp_get_texture(&tmap->textures[TM_SPEC_GLOSS_TYPE], elapsed_time);
-			}
-
-			if (detail_level < 2 || Detail.detail_distance > 2) {
-				// likewise, etc.
-				auto norm_map = &tmap->textures[TM_NORMAL_TYPE];
-				auto height_map = &tmap->textures[TM_HEIGHT_TYPE];
-				auto ambient_map = &tmap->textures[TM_AMBIENT_TYPE];
-				auto misc_map = &tmap->textures[TM_MISC_TYPE];
-
-				if (replacement_textures != nullptr) {
-					const auto& replacement_textures_deref = *replacement_textures;
-					if (replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE] != -1) {
-						tex_replace[TM_NORMAL_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE]);
-						norm_map = &tex_replace[TM_NORMAL_TYPE];
-					}
-
-					if (replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE] != -1) {
-						tex_replace[TM_HEIGHT_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE]);
-						height_map = &tex_replace[TM_HEIGHT_TYPE];
-					}
-
-					if (replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE] != -1) {
-						tex_replace[TM_AMBIENT_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE]);
-						ambient_map = &tex_replace[TM_AMBIENT_TYPE];
-					}
-
-					if (replacement_textures_deref[rt_begin_index + TM_MISC_TYPE] != -1) {
-						tex_replace[TM_MISC_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_MISC_TYPE]);
-						misc_map = &tex_replace[TM_MISC_TYPE];
-					}
-				}
-
-				if (debug_flags & MR_DEBUG_NO_DIFFUSE)  texture_maps[TM_BASE_TYPE] = -1;
-				if (debug_flags & MR_DEBUG_NO_GLOW)		  texture_maps[TM_GLOW_TYPE] = -1;
-				if (debug_flags & MR_DEBUG_NO_SPEC)		  texture_maps[TM_SPECULAR_TYPE] = -1;
-				if (debug_flags & MR_DEBUG_NO_REFLECT)	  texture_maps[TM_SPEC_GLOSS_TYPE] = -1;
-				if (!(debug_flags & MR_DEBUG_NO_MISC))    texture_maps[TM_MISC_TYPE] = model_interp_get_texture(misc_map, elapsed_time);
-				if (!(debug_flags & MR_DEBUG_NO_NORMAL) && Detail.lighting > 0)  texture_maps[TM_NORMAL_TYPE] = model_interp_get_texture(norm_map, elapsed_time);
-				if (!(debug_flags & MR_DEBUG_NO_AMBIENT) && Detail.lighting > 0) texture_maps[TM_AMBIENT_TYPE] = model_interp_get_texture(ambient_map, elapsed_time);
-				if (!(debug_flags & MR_DEBUG_NO_HEIGHT) && Detail.lighting > 1)  texture_maps[TM_HEIGHT_TYPE] = model_interp_get_texture(height_map, elapsed_time);
-			}
-		} else {
-			alpha = forced_alpha;
-		}
-
-		if ( (texture_maps[TM_BASE_TYPE] == -1) && !no_texturing && !(debug_flags & MR_DEBUG_NO_DIFFUSE) ) {
+	for (size_t i = 0; i < buffer->tex_buf.size(); i++) {
+		if (!model_render_resolve_material(rendering_material, interp, pm, buffer->tex_buf[i].texture, context)) {
 			continue;
-		}
-
-		bool use_blending = false;
-
-		// trying to get transparent textures-Bobboau
-		if (tmap->is_transparent) {
-			// for special shockwave/warp map usage
-			alpha = (interp->get_warp_alpha() != -1.0f) ? interp->get_warp_alpha() : 0.8f;
-			use_blending = true;
-		} else if ( buffer->flags & VB_FLAG_TRANS ) {
-			use_blending = true;
-		}
-
-		if (rendering_material->is_alpha_mult_active() && !(model_flags & MR_SKYBOX)) {
-			use_blending = true;
-		}
-
-		if (forced_blend_filter != GR_ALPHABLEND_NONE) {
-			use_blending = true;
-		}
-
-		bool use_depth_test;
-
-		if ( use_blending ) {
-			use_depth_test = true;
-		} else {
-			use_depth_test = !((model_flags & MR_NO_ZBUFFER) || (model_flags & MR_ALL_XPARENT));
-		}
-
-		gr_alpha_blend blend_mode = model_render_determine_blend_mode(texture_maps[TM_BASE_TYPE], use_blending);
-		gr_zbuffer_type depth_mode = material_determine_depth_mode(use_depth_test, use_blending);
-
-		if (rendering_material->is_alpha_mult_active() && !(model_flags & MR_SKYBOX)) {
-			blend_mode = ALPHA_BLEND_PREMULTIPLIED;
-		}
-
-		rendering_material->set_depth_mode(depth_mode);
-		rendering_material->set_blend_mode(depth_mode == ZBUFFER_TYPE_FULL ? ALPHA_BLEND_NONE : blend_mode);
-		
-		color clr = interp->get_color();
-		model_render_determine_color(&clr, alpha, blend_mode, no_texturing ? true : false, rendering_material->is_desaturated());
-		rendering_material->set_color(clr);
-
-		if ( (tmap_flags & TMAP_FLAG_TEXTURED) && (buffer->flags & VB_FLAG_UV1) ) {
-			rendering_material->set_texture_map(TM_BASE_TYPE,	texture_maps[TM_BASE_TYPE]);
-
-			if ( texture_maps[TM_BASE_TYPE] >= 0 && bm_has_alpha_channel(texture_maps[TM_BASE_TYPE]) ) {
-				rendering_material->set_texture_type(material::TEX_TYPE_XPARENT);
-			}
-
-			rendering_material->set_texture_map(TM_GLOW_TYPE,	texture_maps[TM_GLOW_TYPE]);
-			rendering_material->set_texture_map(TM_SPECULAR_TYPE, texture_maps[TM_SPECULAR_TYPE]);
-			rendering_material->set_texture_map(TM_SPEC_GLOSS_TYPE, texture_maps[TM_SPEC_GLOSS_TYPE]);
-			rendering_material->set_texture_map(TM_NORMAL_TYPE, texture_maps[TM_NORMAL_TYPE]);
-			rendering_material->set_texture_map(TM_HEIGHT_TYPE, texture_maps[TM_HEIGHT_TYPE]);
-			rendering_material->set_texture_map(TM_AMBIENT_TYPE, texture_maps[TM_AMBIENT_TYPE]);
-			rendering_material->set_texture_map(TM_MISC_TYPE,	texture_maps[TM_MISC_TYPE]);
 		}
 
 		scene->add_buffer_draw(rendering_material, &pm->vert_source, buffer, i, tmap_flags);
@@ -1571,14 +1568,8 @@ void submodel_render_queue(const model_render_params *render_info, model_draw_li
 
 	if ( !( Game_detail_flags & DETAIL_FLAG_MODELS ) )	return;
 	
-	if ( render_info->is_clip_plane_set() ) {
-		rendering_material.set_clip_plane(render_info->get_clip_plane_normal(), render_info->get_clip_plane_pos());
-	}
+	model_render_init_submodel_material(&rendering_material, render_info);
 
-	if ( render_info->is_team_color_set() ) {
-		rendering_material.set_team_color(render_info->get_team_color());
-	}
-		
 	uint64_t flags = render_info->get_model_flags();
 
 	// Set the flags we will pass to the tmapper
@@ -1602,7 +1593,6 @@ void submodel_render_queue(const model_render_params *render_info, model_draw_li
 
 	if ( render_info->get_animated_effect_num() >= 0 ) {
 		tmap_flags |= TMAP_ANIMATED_SHADER;
-		rendering_material.set_animated_effect(render_info->get_animated_effect_num(), render_info->get_animated_effect_timer());
 	}
 
 	bool is_outlines_only_htl = (flags & MR_NO_POLYS) && (flags & MR_SHOW_OUTLINE_HTL);
@@ -1634,9 +1624,6 @@ void submodel_render_queue(const model_render_params *render_info, model_draw_li
 	
 	if ( !( flags & MR_NO_LIGHTING ) ) {
 		scene->set_light_filter(pos, pm->submodel[submodel_num].rad);
-		rendering_material.set_lighting(true);
-	} else {
-		rendering_material.set_lighting(false);
 	}
 
 	// fixes disappearing HUD in OGL - taylor
@@ -1903,7 +1890,6 @@ void model_render_glowpoint_add_light(int point_num, const vec3d *pos, const mat
 			vec3d cone_dir_rot;
 			vec3d cone_dir_model;
 			vec3d cone_dir_world;
-			vec3d cone_dir_screen;
 
 			if ( gpo->rotating ) {
 				vm_rot_point_around_line(&cone_dir_rot, &gpo->cone_direction, PI * timestamp() * 0.000033333f * gpo->rotation_speed, &vmd_zero_vector, &gpo->rotation_axis);
@@ -1917,10 +1903,8 @@ void model_render_glowpoint_add_light(int point_num, const vec3d *pos, const mat
 				cone_dir_model = cone_dir_rot;
 				
 			vm_vec_unrotate(&cone_dir_world, &cone_dir_model, orient);
-			vm_vec_rotate(&cone_dir_screen, &cone_dir_world, &Eye_matrix);
-			cone_dir_screen.xyz.z = -cone_dir_screen.xyz.z;
 			light_add_cone(
-				&world_pnt, &cone_dir_screen, gpo->cone_angle, gpo->cone_inner_angle, gpo->dualcone, 1.0f, light_radius, gpo->intensity,
+				&world_pnt, &cone_dir_world, gpo->cone_angle, gpo->cone_inner_angle, gpo->dualcone, 1.0f, light_radius, gpo->intensity,
 				lightcolor.xyz.x, lightcolor.xyz.y, lightcolor.xyz.z, gpt->radius);
 		} else {
 			light_add_point(&world_pnt, 1.0f, light_radius, gpo->intensity,	lightcolor.xyz.x, lightcolor.xyz.y, lightcolor.xyz.z, gpt->radius);
@@ -2737,19 +2721,7 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 
 	rendering_material.set_light_factor(light_factor);
 
-	if ( interp->is_clip_plane_set() ) {
-		rendering_material.set_clip_plane(interp->get_clip_plane_normal(), interp->get_clip_plane_pos());
-	}
-
-	if ( interp->is_team_color_set() ) {
-		rendering_material.set_team_color(interp->get_team_color());
-	}
-		
-	if ( model_flags & MR_FORCE_CLAMP ) {
-		rendering_material.set_texture_addressing(TMAP_ADDRESS_CLAMP);
-	} else {
-		rendering_material.set_texture_addressing(TMAP_ADDRESS_WRAP);
-	}
+	model_render_init_model_material(&rendering_material, interp);
 
 	model_render_set_glow_points(pm, objnum);
 
@@ -2808,14 +2780,6 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		}
 	}
 
-	if ( model_flags & MR_DESATURATED ) {
-		rendering_material.set_desaturation(true);
-	}
-
-	if ( interp->get_animated_effect_num() >= 0 ) {
-		rendering_material.set_animated_effect(interp->get_animated_effect_num(), interp->get_animated_effect_timer());
-	}
-
 	bool is_outlines_only = (model_flags & MR_NO_POLYS) && ((model_flags & MR_SHOW_OUTLINE_PRESET) || (model_flags & MR_SHOW_OUTLINE));
 	bool is_outlines_only_htl = (model_flags & MR_NO_POLYS) && (model_flags & MR_SHOW_OUTLINE_HTL);
 
@@ -2865,10 +2829,6 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		rendering_material.set_fog();
 	}
 
-	if (interp->is_alpha_mult_set()) {
-		rendering_material.set_alpha_mult(interp->get_alpha_mult());
-	}
-
 	if ( is_outlines_only_htl ) {
 		rendering_material.set_fill_mode(GR_FILL_MODE_WIRE);
 
@@ -2877,9 +2837,6 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		rendering_material.set_fill_mode(GR_FILL_MODE_SOLID);
 	}
 
-	color clr = interp->get_color();
-	rendering_material.set_color(clr);
-		
 	if ( model_flags & MR_EDGE_ALPHA ) {
 		rendering_material.set_center_alpha(-1);
 	} else if ( model_flags & MR_CENTER_ALPHA ) {
@@ -2890,18 +2847,6 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 
 	if ( interp->uses_thick_outlines() ) {
 		rendering_material.set_outline_thickness(interp->get_outline_thickness());
-	}
-
-	if ( ( model_flags & MR_NO_CULL ) || ( model_flags & MR_ALL_XPARENT ) || ( interp->get_warp_bitmap() >= 0 ) ) {
-		rendering_material.set_cull_mode(false);
-	} else {
-		rendering_material.set_cull_mode(true);
-	}
-
-	if ( !(model_flags & MR_NO_LIGHTING) ) {
-		rendering_material.set_lighting(true);
-	} else {
-		rendering_material.set_lighting(false);
 	}
 
 	Assertion(!(model_flags & MR_STENCIL_READ && model_flags & MR_STENCIL_WRITE),

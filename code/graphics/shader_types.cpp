@@ -130,6 +130,34 @@ static ShaderTypeInfo SHADER_TYPES[] = {
 
 	{ SDR_TYPE_CORTAO_FILTER, "post-v.sdr", "cortao-filter-f.sdr", nullptr,
 		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "CORTAO filter pass", false },
+
+	// Vulkan-only
+	{ SDR_TYPE_BINDLESS_DEBUG, nullptr, nullptr, nullptr,
+		{}, "Bindless texture debug view", false, "bindless-debug-c.sdr" },
+
+	{ SDR_TYPE_RT_DEBUG, nullptr, nullptr, nullptr,
+		{}, "Ray tracing hit data debug view", false, "rt-debug-c.sdr" },
+
+	{ SDR_TYPE_LIGHT_TEST, nullptr, nullptr, nullptr,
+		{}, "Path tracer light test", false, "light-test-c.sdr" },
+
+	{ SDR_TYPE_PATH_TRACING, nullptr, nullptr, nullptr,
+		{}, "Path tracer", false, "path-tracing-c.sdr" },
+
+	{ SDR_TYPE_DIRECT_LIGHT, nullptr, nullptr, nullptr,
+		{}, "Traced direct light", false, "direct-light-c.sdr" },
+
+	{ SDR_TYPE_LIGHT_BOUNCE, nullptr, nullptr, nullptr,
+		{}, "Traced light bounces", false, "light-bounce-c.sdr" },
+
+	{ SDR_TYPE_LIGHT_CHANGE, nullptr, nullptr, nullptr,
+		{}, "Traced light change", false, "light-change-c.sdr" },
+
+	{ SDR_TYPE_DENOISE_TEMPORAL, nullptr, nullptr, nullptr,
+		{}, "Denoiser history", false, "denoise-temporal-c.sdr" },
+
+	{ SDR_TYPE_DENOISE_FILTER, nullptr, nullptr, nullptr,
+		{}, "Denoiser filter", false, "denoise-filter-c.sdr" },
 };
 // clang-format on
 
@@ -252,6 +280,13 @@ bool shader_variant_requires_raytracing(shader_type type, unsigned int flags)
 		return (flags & MODEL_SDR_FLAG_RT_SHADOWS) != 0;
 	case SDR_TYPE_DEFERRED_LIGHTING:
 		return (flags & SDR_FLAG_DEFERRED_RT_SHADOWS) != 0;
+	case SDR_TYPE_RT_DEBUG:
+	case SDR_TYPE_LIGHT_TEST:
+	case SDR_TYPE_PATH_TRACING:
+	case SDR_TYPE_DIRECT_LIGHT:
+	case SDR_TYPE_LIGHT_BOUNCE:
+	case SDR_TYPE_LIGHT_CHANGE:
+		return true;
 	default:
 		return false;
 	}

@@ -131,6 +131,8 @@ extern Category MainFrame;
 extern Category PageFlip;
 
 extern Category Volumetrics;
+extern Category PathTracing;
+extern Category Denoiser;
 
 extern Category NanoVGFlushFrame;
 extern Category NanoVGDrawFill;

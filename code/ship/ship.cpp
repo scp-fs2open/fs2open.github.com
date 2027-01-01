@@ -7826,6 +7826,14 @@ vec3d ship_cockpit_render_offset(const ship_info* sip, const object* objp) {
 	return offset;
 }
 
+vec3d ship_cockpit_world_offset(const ship_info* sip, const object* objp) {
+	vec3d eye_pos, offset;
+	matrix eye_orient;
+	object_get_eye(&eye_pos, &eye_orient, objp, true, true, false);
+	vm_vec_unrotate(&offset, &sip->cockpit_offset, &objp->orient);
+	return eye_pos + offset;
+}
+
 bool ship_render_player_ship_casts_shadow_on_cockpit() {
 	if (Viewer_obj == nullptr)
 		return false;
@@ -7976,17 +7984,16 @@ void ship_render_player_ship(object* objp, const vec3d* cam_offset, const matrix
 		cockpit_shadow_rendering_active = true;
 	}
 
-	// Hull and cockpit render in different internal frames, so each needs its own RT shadow
-	// ray state. Both frames are anchored at leaning_position; the hull frame's origin is the
-	// ship position minus eye_offset.
-	shadow_ray_params cockpit_ray = shadow_ray_params_cockpit(objp);
-	shadow_ray_params hull_ray = cockpit_ray;
-	vm_vec_sub2(&hull_ray.view_origin, &eye_offset);
+	// The camera is at leaning_position, and the hull is at eye_offset. This gives the position of the camera relative to
+	// the ship. The TLAS has the cockpit model at ship_cockpit_world_offset(), which agrees with this position.
+	const shadow_ray_params hull_ray{shadow_rt_relative(objp->pos) + leaning_position - eye_offset};
+	shadow_ray_params cockpit_ray = hull_ray;
 	if (ship_render_player_ship_casts_shadow_on_cockpit()) {
 		cockpit_ray.cull_mask = TLAS_MASK_ALL;
 	}
+	const shadow_cockpit_pass cockpit_pass(cockpit_ray);
 	const shadow_ray_params* hull_ray_ptr = cockpit_shadow_rendering_active ? &hull_ray : nullptr;
-	const shadow_ray_params* cockpit_ray_ptr = cockpit_shadow_rendering_active ? &cockpit_ray : nullptr;
+	const shadow_ray_params* cockpit_ray_ptr = cockpit_shadow_rendering_active ? &cockpit_pass.ray : nullptr;
 
 	if (light_deferredcockpit_enabled()) {
 		gr_deferred_lighting_begin(true);
@@ -21743,34 +21750,78 @@ int ship_render_get_insignia(object* obj, ship* shipp)
 	return -1;
 }
 
-void ship_render_set_animated_effect(model_render_params *render_info, ship *shipp, uint64_t * /*render_flags*/)
+// Sets the shader effect of the ship, without a change to the ship
+static void ship_set_animated_effect_params(model_render_params* render_info, const ship* shipp)
 {
-	if ( !shipp->shader_effect_timestamp.isValid() ) {
+	if (!shipp->shader_effect_timestamp.isValid() || shipp->shader_effect_duration <= 0) {
 		return;
 	}
 
-	float timer;
+	const ship_effect& effect = Ship_effects[shipp->shader_effect_num];
+	const int elapsed_time = shipp->shader_effect_duration - timestamp_until(shipp->shader_effect_timestamp);
 
-	ship_effect* sep = &Ship_effects[shipp->shader_effect_num];
-	int elapsed_time = shipp->shader_effect_duration - timestamp_until(shipp->shader_effect_timestamp);
-	
-	if (shipp->shader_effect_duration > 0) {
-		if (sep->invert_timer) {
-			timer = 1.0f - (elapsed_time / (float)shipp->shader_effect_duration);
-			timer = MAX(timer, 0.0f);
-		}
-		else {
-			timer = (elapsed_time / (float)shipp->shader_effect_duration);
-		}
-
-		render_info->set_animated_effect(sep->shader_effect, timer);
+	float timer = elapsed_time / static_cast<float>(shipp->shader_effect_duration);
+	if (effect.invert_timer) {
+		timer = MAX(1.0f - timer, 0.0f);
 	}
 
-	if ( timestamp_elapsed(shipp->shader_effect_timestamp) ) {
-		shipp->flags.set(Ship_Flags::Cloaked, sep->disables_rendering);
+	render_info->set_animated_effect(effect.shader_effect, timer);
+}
+
+static void ship_update_animated_effect(ship* shipp)
+{
+	if (!shipp->shader_effect_timestamp.isValid()) {
+		return;
+	}
+
+	if (timestamp_elapsed(shipp->shader_effect_timestamp)) {
+		shipp->flags.set(Ship_Flags::Cloaked, Ship_effects[shipp->shader_effect_num].disables_rendering);
 		shipp->shader_effect_timestamp = TIMESTAMP::invalid();
 	} else {
 		shipp->flags.remove(Ship_Flags::Cloaked);
+	}
+}
+
+void ship_set_material_params(model_render_params* render_info, const ship* shipp)
+{
+	const ship_info* sip = &Ship_info[shipp->ship_info_index];
+
+	if (shipp->flags[Ship_Flags::Render_with_alpha_mult]) {
+		render_info->set_alpha_mult(shipp->alpha_mult);
+	}
+
+	ship_set_animated_effect_params(render_info, shipp);
+
+	if (sip->uses_team_colors && !shipp->flags[Ship_Flags::Render_without_miscmap]) {
+		team_color model_team_color;
+		if (model_get_team_color(&model_team_color, shipp->team_name, shipp->secondary_team_name, shipp->team_change_timestamp, shipp->team_change_time)) {
+			render_info->set_team_color(model_team_color);
+		}
+	}
+
+	uint64_t render_flags = MR_NORMAL;
+	if (sip->flags[Ship::Info_Flags::No_lighting]) {
+		render_flags |= MR_NO_LIGHTING;
+	}
+	if (shipp->flags[Ship_Flags::No_insignias]) {
+		render_flags |= MR_NO_INSIGNIA;
+	}
+	render_info->set_flags(render_flags);
+	model_render_add_object_flags(render_info, shipp->flags);
+}
+
+void ship_set_hull_params(model_render_params* render_info, const object* objp)
+{
+	const ship* shipp = &Ships[objp->instance];
+
+	render_info->set_object_number(OBJ_INDEX(objp));
+	render_info->set_replacement_textures(model_get_instance(shipp->model_instance_num)->texture_replace);
+
+	if (The_mission.flags[Mission::Mission_Flags::Fullneb] && Ship_info[shipp->ship_info_index].is_small_ship()) {
+		// force detail levels, but only in fullneb not volumetric nebula
+		if (neb2_get_fog_visibility(&objp->pos, 1.0f) <= 0.15f) {
+			render_info->set_detail_level_lock(2);
+		}
 	}
 }
 
@@ -21843,8 +21894,6 @@ void ship_render(object* obj, model_draw_list* scene)
 		}
 	}
 
-	uint64_t render_flags = MR_NORMAL;
-
 	if ( shipp->large_ship_blowup_index >= 0 )	{
 		shipfx_large_blowup_queue_render(scene, shipp);
 
@@ -21863,7 +21912,10 @@ void ship_render(object* obj, model_draw_list* scene)
 		
 	ship_render_batch_thrusters(obj);
 
-	
+
+	ship_set_material_params(&render_info, shipp);
+	ship_update_animated_effect(shipp);
+
 	if ( !(shipp->flags[Ship_Flags::Disabled]) && !ship_subsys_disrupted(shipp, SUBSYSTEM_ENGINE) && show_thrusters) {
 		mst_info mst;
 
@@ -21871,11 +21923,7 @@ void ship_render(object* obj, model_draw_list* scene)
 
 		render_info.set_thruster_info(mst);
 
-		render_flags |= MR_SHOW_THRUSTERS;
-	}
-
-	if (shipp->flags[Ship_Flags::Render_with_alpha_mult]) {
-		render_info.set_alpha_mult(shipp->alpha_mult);
+		render_info.set_flags(render_info.get_model_flags() | MR_SHOW_THRUSTERS);
 	}
 
 	// Warp_shipp points to the ship that is going through a
@@ -21891,88 +21939,11 @@ void ship_render(object* obj, model_draw_list* scene)
 	// maybe set squad logo bitmap
 	render_info.set_insignia_bitmap(ship_render_get_insignia(obj, shipp));
 
-	// Valathil - maybe do a scripting hook here to do some scriptable effects?
-	ship_render_set_animated_effect(&render_info, shipp, &render_flags);
-
-	if ( sip->uses_team_colors && !shipp->flags[Ship_Flags::Render_without_miscmap] ) {
-		team_color model_team_color;
-
-		bool team_color_set = model_get_team_color(&model_team_color, shipp->team_name, shipp->secondary_team_name, shipp->team_change_timestamp, shipp->team_change_time);
-
-		if ( team_color_set ) {
-			render_info.set_team_color(model_team_color);
-		}
-	}
-
-	if ( sip->flags[Ship::Info_Flags::No_lighting] ) {
-		render_flags |= MR_NO_LIGHTING;
-	}
-
-	if (shipp->flags[Ship_Flags::Glowmaps_disabled]) {
-		render_flags |= MR_NO_GLOWMAPS;
-	}
-
-	if (shipp->flags[Ship_Flags::Draw_as_wireframe]) {
-		render_flags |= MR_SHOW_OUTLINE_HTL | MR_NO_POLYS | MR_NO_TEXTURING;
-		render_info.set_color(Wireframe_color);
-	}
-
-	if (shipp->flags[Ship_Flags::Render_full_detail]) {
-		render_flags |= MR_FULL_DETAIL;
-	}
-
-	if (shipp->flags[Ship_Flags::Render_without_light]) {
-		render_flags |= MR_NO_LIGHTING;
-	}
-
-	if (shipp->flags[Ship_Flags::No_insignias]) {
-		render_flags |= MR_NO_INSIGNIA;		
-	}
-
-	uint debug_flags = render_info.get_debug_flags();
-
-	if (shipp->flags[Ship_Flags::Render_without_diffuse]) {
-		debug_flags |= MR_DEBUG_NO_DIFFUSE;
-	}
-
-	if (shipp->flags[Ship_Flags::Render_without_glowmap]) {
-		debug_flags |= MR_DEBUG_NO_GLOW;
-	}
-	
-	if (shipp->flags[Ship_Flags::Render_without_normalmap]) {
-		debug_flags |= MR_DEBUG_NO_NORMAL;
-	}
-
-	if (shipp->flags[Ship_Flags::Render_without_ambientmap]) {
-		debug_flags |= MR_DEBUG_NO_AMBIENT;
-	}
-
-	if (shipp->flags[Ship_Flags::Render_without_specmap]) {
-		debug_flags |= MR_DEBUG_NO_SPEC;
-	}
-
-	if (shipp->flags[Ship_Flags::Render_without_reflectmap]) {
-		debug_flags |= MR_DEBUG_NO_REFLECT;
-	}
-
-	render_info.set_flags(render_flags);
-	render_info.set_debug_flags(debug_flags);
-
 	//draw weapon models
 	ship_render_weapon_models(&render_info, scene, obj);
 
-	render_info.set_object_number(OBJ_INDEX(obj));
-	render_info.set_replacement_textures(pmi->texture_replace);
-
-	// small ships
 	if ( !( shipp->flags[Ship_Flags::Cloaked] ) ) {
-		if ( ( The_mission.flags[Mission::Mission_Flags::Fullneb] ) && ( sip->is_small_ship() ) ) {			
-			// force detail levels, but only in fullneb not volumetric nebula
-			float fog_val = neb2_get_fog_visibility(&obj->pos, 1.0f);
-			if ( fog_val <= 0.15f ) {
-				render_info.set_detail_level_lock(2);
-			}
-		}
+		ship_set_hull_params(&render_info, obj);
 
 		model_render_queue(&render_info, scene, sip->model_num, &obj->orient, &obj->pos);
 	}

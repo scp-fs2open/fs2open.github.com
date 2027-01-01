@@ -104,7 +104,10 @@ bool isDeviceUnsuitable(PhysicalDeviceValues& values, vk::SurfaceKHR surface)
 
 	uint32_t i = 0;
 	for (const auto& queue : values.queueProperties) {
-		if (queue.queueFlags & vk::QueueFlagBits::eGraphics) {
+		// Barriers name the compute stage, so the queue must support it. The Vulkan specification
+		// guarantees such a family on each device that has a graphics queue.
+		constexpr auto required = vk::QueueFlagBits::eGraphics | vk::QueueFlagBits::eCompute;
+		if ((queue.queueFlags & required) == required) {
 			if (!values.graphicsQueueIndex.initialized) {
 				values.graphicsQueueIndex.initialized = true;
 				values.graphicsQueueIndex.index = i;
@@ -385,6 +388,18 @@ bool VulkanRenderer::initialize()
 	}
 	setDescriptorManager(m_descriptorManager.get());
 	m_descriptorManager->buildFallbacks(m_bufferManager.get(), m_textureManager.get(), m_raytracingManager.get());
+
+	if (m_supportsBindlessTextures) {
+		const uint32_t capacity = VulkanBindlessTable::capacityForDevice(m_physicalDevice);
+		m_bindlessTable = std::make_unique<VulkanBindlessTable>();
+		if (capacity > 0 && m_bindlessTable->init(m_device.get(), m_textureManager.get(), capacity)) {
+			setBindlessTable(m_bindlessTable.get());
+		} else {
+			mprintf(("Vulkan: Bindless textures are disabled\n"));
+			m_bindlessTable.reset();
+			m_supportsBindlessTextures = false;
+		}
+	}
 
 	// Initialize pipeline manager
 	m_pipelineManager = std::make_unique<VulkanPipelineManager>();
@@ -747,7 +762,8 @@ bool VulkanRenderer::pickPhysicalDevice(PhysicalDeviceValues& deviceValues)
 			vk::PhysicalDeviceAccelerationStructureFeaturesKHR,
 			vk::PhysicalDeviceRayQueryFeaturesKHR,
 			vk::PhysicalDeviceBufferDeviceAddressFeatures,
-			vk::PhysicalDeviceSynchronization2Features>();
+			vk::PhysicalDeviceSynchronization2Features,
+			vk::PhysicalDeviceDescriptorIndexingFeatures>();
 		vals.features = featureChain.get<vk::PhysicalDeviceFeatures2>().features;
 		vals.accelerationStructureFeatureSupported =
 			featureChain.get<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>().accelerationStructure != VK_FALSE;
@@ -757,6 +773,11 @@ bool VulkanRenderer::pickPhysicalDevice(PhysicalDeviceValues& deviceValues)
 			featureChain.get<vk::PhysicalDeviceBufferDeviceAddressFeatures>().bufferDeviceAddress != VK_FALSE;
 		vals.synchronization2FeatureSupported =
 			featureChain.get<vk::PhysicalDeviceSynchronization2Features>().synchronization2 != VK_FALSE;
+		const auto& indexing = featureChain.get<vk::PhysicalDeviceDescriptorIndexingFeatures>();
+		vals.bindlessFeaturesSupported = vals.properties.apiVersion >= VK_API_VERSION_1_2 &&
+			indexing.runtimeDescriptorArray && indexing.shaderSampledImageArrayNonUniformIndexing &&
+			indexing.descriptorBindingPartiallyBound && indexing.descriptorBindingSampledImageUpdateAfterBind &&
+			indexing.descriptorBindingUpdateUnusedWhilePending;
 
 		auto qprops = dev.getQueueFamilyProperties();
 		vals.queueProperties.assign(qprops.begin(), qprops.end());
@@ -931,19 +952,34 @@ bool VulkanRenderer::createLogicalDevice(const PhysicalDeviceValues& deviceValue
 	vk::PhysicalDeviceSynchronization2Features sync2Features;
 	sync2Features.synchronization2 = VK_TRUE;
 
+	// For the bindless texture table (VulkanBindless.h). FSR merges its own needs into this struct.
+	vk::PhysicalDeviceDescriptorIndexingFeatures indexingFeatures;
+	indexingFeatures.runtimeDescriptorArray = VK_TRUE;
+	indexingFeatures.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+	indexingFeatures.descriptorBindingPartiallyBound = VK_TRUE;
+	indexingFeatures.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+	indexingFeatures.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+
 	vk::StructureChain<vk::DeviceCreateInfo,
 		vk::PhysicalDeviceFeatures2,
 		vk::PhysicalDeviceAccelerationStructureFeaturesKHR,
 		vk::PhysicalDeviceRayQueryFeaturesKHR,
 		vk::PhysicalDeviceBufferDeviceAddressFeatures,
-		vk::PhysicalDeviceSynchronization2Features>
+		vk::PhysicalDeviceSynchronization2Features,
+		vk::PhysicalDeviceDescriptorIndexingFeatures>
 		deviceCreateChain(deviceCreate, deviceFeatures2, accelStructFeatures, rayQueryFeatures,
-			bufferDeviceAddressFeatures, sync2Features);
+			bufferDeviceAddressFeatures, sync2Features, indexingFeatures);
 
 	if (!m_supportsRaytracedShadows) {
 		deviceCreateChain.unlink<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>();
 		deviceCreateChain.unlink<vk::PhysicalDeviceRayQueryFeaturesKHR>();
 		deviceCreateChain.unlink<vk::PhysicalDeviceBufferDeviceAddressFeatures>();
+	}
+
+	m_supportsBindlessTextures = deviceValues.bindlessFeaturesSupported;
+	if (!m_supportsBindlessTextures) {
+		mprintf(("Vulkan: Bindless textures are not available on this device\n"));
+		deviceCreateChain.unlink<vk::PhysicalDeviceDescriptorIndexingFeatures>();
 	}
 
 	// FSR adds to the feature set audited above, for AMD's shaders and host code

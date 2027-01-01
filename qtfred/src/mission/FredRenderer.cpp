@@ -19,6 +19,8 @@
 #include <graphics/font.h>
 #include <graphics/matrix.h>
 #include <graphics/light.h>
+#include <graphics/path_tracing.h>
+#include <graphics/ray_tracing_editor.h>
 #include <graphics/shadows.h>
 #include <lighting/lighting.h>
 #include <starfield/starfield.h>
@@ -32,6 +34,7 @@
 #include <graphics/light.h>
 #include <mod_table/mod_table.h>
 #include <cfile/cfile.h>
+#include <cmdline/cmdline.h>
 #include <missioneditor/common.h>
 
 #include <functional>
@@ -44,6 +47,10 @@
 
 namespace {
 const float CONVERT_DEGREES = 57.29578f; // conversion factor from radians to degrees
+
+// The denoiser keeps 31 frames (MAX_HISTORY in denoise.sdr). After three times this number, less than 5% of the light from
+// before the change remains.
+const int FRAMES_TO_CONVERGE = 96;
 
 const int FRED_COLOUR_WHITE = 0xffffff;
 const int FRED_COLOUR_YELLOW_GREEN = 0xc8ff00;
@@ -305,6 +312,9 @@ ViewSettings::ViewSettings() {
 
 FredRenderer::FredRenderer(os::Viewport* targetView) : _targetView(targetView) {
 	init_fred_colors();
+
+	// Each change of the scene comes through this signal
+	connect(this, &FredRenderer::scheduleUpdate, this, [this] { _framesToConverge = FRAMES_TO_CONVERGE; });
 }
 FredRenderer::~FredRenderer() {
 	freeVolumetricModel();
@@ -643,8 +653,69 @@ bool FredRenderer::isModelShown(object* objp) {
 	return _viewport->isObjectShown(objp);
 }
 
+bool FredRenderer::isModelSolid(object* objp) {
+	if (!isModelShown(objp)) {
+		return false;
+	}
+	// Ships and player starts draw polygons only with Show_ship_models (else only outlines). Props draw polygons when
+	// either flag is on.
+	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
+		return view().Show_ship_models;
+	}
+	if (objp->type == OBJ_PROP) {
+		return view().Show_ship_models || view().Show_outlines;
+	}
+	return true;
+}
+
+bool FredRenderer::setModelParams(object* objp, model_render_params* params) {
+	const bool isShip = (objp->type == OBJ_SHIP) || (objp->type == OBJ_START);
+	if ((!isShip && (objp->type != OBJ_PROP)) || !isModelSolid(objp)) {
+		return false;
+	}
+
+	uint64_t flags = MR_NORMAL;
+	if (!view().Lighting_on) {
+		flags |= MR_NO_LIGHTING;
+	}
+	if (view().FullDetail) {
+		flags |= MR_FULL_DETAIL;
+	}
+	params->set_flags(flags);
+	params->set_debug_flags(0);
+
+	if (!isShip) {
+		auto propp = prop_id_lookup(objp->instance);
+		if (propp == nullptr || !SCP_vector_inbounds(Prop_info, propp->prop_info_index)) {
+			return false;
+		}
+		params->set_replacement_textures(model_get_instance(propp->model_instance_num)->texture_replace);
+		return true;
+	}
+
+	uint debug_flags = 0;
+	if (view().Show_dock_points) {
+		debug_flags |= MR_DEBUG_DOCK_POINTS;
+	}
+	if (view().Show_bay_paths) {
+		debug_flags |= MR_DEBUG_BAY_PATHS;
+	}
+	if (view().Show_paths_fred) {
+		debug_flags |= MR_DEBUG_PATHS;
+	}
+	params->set_debug_flags(debug_flags);
+
+	const auto& shipp = Ships[objp->instance];
+	params->set_replacement_textures(model_get_instance(shipp.model_instance_num)->texture_replace);
+	if (Ship_info[shipp.ship_info_index].uses_team_colors) {
+		params->set_team_color(shipp.team_name, shipp.secondary_team_name, shipp.team_change_timestamp, shipp.team_change_time);
+	}
+	return true;
+}
+
 void FredRenderer::render_one_model_htl(object* objp,
-										int cur_object_index) {
+										int cur_object_index,
+										bool solidModels) {
 	int z;
 	object* o2;
 
@@ -712,12 +783,14 @@ void FredRenderer::render_one_model_htl(object* objp,
 			render_info.set_detail_level_lock(-1);
 		}
 
-		render_info.set_flags(flags);
-		model_render_immediate(&render_info,
-							   Prop_info[propp->prop_info_index].model_num,
-							   propp->model_instance_num,
-							   &objp->orient,
-							   &objp->pos);
+		model_render_params solid_info;
+		if (solidModels && setModelParams(objp, &solid_info)) {
+			model_render_immediate(&solid_info,
+								   Prop_info[propp->prop_info_index].model_num,
+								   propp->model_instance_num,
+								   &objp->orient,
+								   &objp->pos);
+		}
 	} else if ((view().Show_ship_models || view().Show_outlines) && ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START))) {
 		uint64_t flags = 0;
 
@@ -726,19 +799,6 @@ void FredRenderer::render_one_model_htl(object* objp,
 			flags = MR_NORMAL;
 		} else {
 			flags = MR_NO_POLYS;
-		}
-
-		uint debug_flags = 0;
-		if (view().Show_dock_points) {
-			debug_flags |= MR_DEBUG_DOCK_POINTS;
-		}
-
-		if (view().Show_bay_paths) {
-			debug_flags |= MR_DEBUG_BAY_PATHS;
-		}
-
-		if (view().Show_paths_fred) {
-			debug_flags |= MR_DEBUG_PATHS;
 		}
 
 		z = objp->instance;
@@ -772,14 +832,15 @@ void FredRenderer::render_one_model_htl(object* objp,
 			outline_info.set_detail_level_lock(-1);
 		}
 
-		if (view().Show_ship_models) {
-			model_render_params render_info;
-			render_info.set_debug_flags(debug_flags);
-			render_info.set_replacement_textures(model_get_instance(ship_model_instance_num)->texture_replace);
-			render_info.set_flags(flags);
-			if (Ship_info[Ships[z].ship_info_index].uses_team_colors)
-				render_info.set_team_color(Ships[z].team_name, Ships[z].secondary_team_name, Ships[z].team_change_timestamp, Ships[z].team_change_time);
-			model_render_immediate(&render_info, ship_model_num, ship_model_instance_num, &objp->orient, &objp->pos);
+		model_render_params render_info;
+		if (setModelParams(objp, &render_info)) {
+			if (solidModels) {
+				model_render_immediate(&render_info, ship_model_num, ship_model_instance_num, &objp->orient, &objp->pos);
+			} else if (render_info.get_debug_flags()) {
+				// The deferred pass draws only the model
+				model_render_debug(ship_model_num, &objp->orient, &objp->pos, render_info.get_model_flags(),
+					render_info.get_debug_flags(), render_info.get_object_number(), render_info.get_detail_level_lock());
+			}
 		}
 
 		if (view().Draw_outline_at_warpin_position
@@ -930,7 +991,81 @@ void FredRenderer::render_volumetric_overlay() {
 	disable_htl();
 }
 
-void FredRenderer::render_models(int cur_object_index) {
+void FredRenderer::render_deferred_models(model_draw_list& scene) {
+	enable_htl();
+
+	// This must come before model_render_queue(), which reads Deferred_lighting
+	gr_deferred_lighting_begin(true);
+	scene.init();
+
+	for (int i = 0; i <= Highest_object_index; ++i) {
+		object* objp = &Objects[i];
+		// The same tests as in obj_render_all()
+		if ((objp->type == OBJ_NONE) || !objp->flags[Object::Object_Flags::Renders] || !obj_in_view_cone(objp)) {
+			continue;
+		}
+
+		model_render_params params;
+		if (!setModelParams(objp, &params)) {
+			continue;
+		}
+		int model_num, model_instance_num;
+		if (objp->type == OBJ_PROP) {
+			model_num = object_get_model_num(objp);
+			model_instance_num = object_get_model_instance_num(objp);
+		} else {
+			// object_get_model_num() does not know OBJ_START
+			model_num = Ship_info[Ships[objp->instance].ship_info_index].model_num;
+			model_instance_num = Ships[objp->instance].model_instance_num;
+		}
+		model_render_queue(&params, &scene, model_num, model_instance_num, &objp->orient, &objp->pos);
+	}
+
+	gr_zbuffer_set(ZBUFFER_TYPE_FULL);
+
+	// The parser does not make the volume of a volumetric nebula when Fred_running is set, so there is no fog to draw.
+	// render_volumetric_overlay() shows the nebula.
+	const bool no_volume = The_mission.volumetrics && The_mission.volumetrics->get_enabled();
+	if (no_volume) {
+		gr_override_fog(true);
+	}
+	obj_render_deferred_models(&scene);
+	if (no_volume) {
+		gr_override_fog(false);
+	}
+
+	gr_zbuffer_set(ZBUFFER_TYPE_FULL);
+
+	disable_htl();
+}
+
+void FredRenderer::render_transparent_models(model_draw_list& scene) {
+	enable_htl();
+
+	gr_zbuffer_set(ZBUFFER_TYPE_READ);
+	obj_render_transparent_models(&scene);
+	gr_zbuffer_set(ZBUFFER_TYPE_FULL);
+	gr_reset_lighting();
+
+	disable_htl();
+}
+
+void FredRenderer::continuePathTracing() {
+	if (!path_tracing_active()) {
+		// When path tracing starts, the image needs all frames
+		_framesToConverge = FRAMES_TO_CONVERGE;
+		return;
+	}
+	if (_framesToConverge > 0) {
+		--_framesToConverge;
+		continueUpdate();
+	} else if (!path_tracing_denoiser_active()) {
+		// The reference and the tests add samples without a limit
+		continueUpdate();
+	}
+}
+
+void FredRenderer::render_models(int cur_object_index, bool solidModels) {
 	gr_set_color_fast(&colour_white);
 
 	rendering_order.clear();
@@ -942,9 +1077,9 @@ void FredRenderer::render_models(int cur_object_index) {
 	bool f = false;
 	enable_htl();
 
-	// Mirrors obj_render_queue_all()'s bind right before scene.render_all(). The model shaders
+	// Mirrors obj_render_deferred_models()'s bind right before scene.render_all(). The model shaders
 	// read rtShadowSampleCount, the RTAO params and the per-cascade smoothness out of this block,
-	// but that bind lives in obj_render_queue_all() and we render through obj_render_all(), so
+	// but that bind lives in obj_render_deferred_models() and we render through obj_render_all(), so
 	// nothing here binds it for the model pass. Without it the pass runs on the zero-filled
 	// fallback UBO -- a sample count of 0, which collapses traceShadowRayCone() to a single hard
 	// ray and makes shadows ignore the sun's angular size entirely.
@@ -953,7 +1088,7 @@ void FredRenderer::render_models(int cur_object_index) {
 	}
 
 	auto render_function = [&](object* objp) {
-		this->render_one_model_htl(objp, cur_object_index);
+		this->render_one_model_htl(objp, cur_object_index, solidModels);
 	};
 
 	obj_render_all(render_function, &f);
@@ -999,6 +1134,13 @@ void FredRenderer::render_frame(int cur_object_index,
 
 	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, EDITOR_DEFAULT_FOV);
 
+	// Path tracing and -gr_rt_debug need a deferred pass. Without the solid models and the light, there is nothing to trace.
+	const bool pathTracingPossible = view().Graphics.enablePostProcessing && view().Show_ship_models &&
+		view().Lighting_on && light_deferred_enabled();
+	const ray_tracing_editor_frame rayTracingFrame(
+		[this](object* objp, model_render_params* params) { return setModelParams(objp, params); }, pathTracingPossible);
+	const bool deferred = pathTracingPossible && (path_tracing_active() || Cmdline_gr_rt_debug > 0);
+
 	// Optionally run the 3D world through the game's HDR post-processing pipeline (bloom,
 	// tonemapping) instead of drawing straight to the default framebuffer.
 	// Brackets only the 3D content, the same way game_render_frame() does; the 2D overlays further
@@ -1017,24 +1159,20 @@ void FredRenderer::render_frame(int cur_object_index,
 	int saved_detail_stars = Detail.num_stars;
 	Detail.num_stars = MAX_DETAIL_VALUE;
 	enable_htl();
+	// For the motion vectors. Call this in each frame, so that the previous camera is always that of the previous frame.
+	gr_capture_scene_camera(_viewport->camera.eye_pos);
 	stars_draw(view().Show_stars, view().Show_stars, view().Show_stars, 0, 0);
 	disable_htl();
 	Detail.num_stars = saved_detail_stars;
 
-	// Only an object that the model pass draws with polygons casts a shadow. Ships and player starts draw
-	// polygons only with Show_ship_models (else only outlines). Props draw polygons when either flag is on.
-	render_shadows([this](object* objp) {
-		if (!isModelShown(objp)) {
-			return false;
-		}
-		if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
-			return view().Show_ship_models;
-		}
-		if (objp->type == OBJ_PROP) {
-			return view().Show_ship_models || view().Show_outlines;
-		}
-		return true;
-	});
+	// Only an object that the model pass draws with polygons casts a shadow
+	render_shadows([this](object* objp) { return isModelSolid(objp); });
+
+	// The grid and the other lines come after the deferred pass, because they are not a part of the lit scene
+	model_draw_list scene;
+	if (deferred) {
+		render_deferred_models(scene);
+	}
 
 	if (view().Show_horizon) {
 		gr_set_color(128, 128, 64);
@@ -1048,8 +1186,12 @@ void FredRenderer::render_frame(int cur_object_index,
 		render_grid(_viewport->The_grid);
 	}
 
+	if (deferred) {
+		render_transparent_models(scene);
+	}
+
 	gr_set_color(0, 0, 64);
-	render_models(cur_object_index);
+	render_models(cur_object_index, !deferred);
 	render_volumetric_overlay();
 
 	// Inside the post-processing bracket, so that the jump nodes use the depth of the scene and ships hide them
@@ -1166,6 +1308,8 @@ void FredRenderer::render_frame(int cur_object_index,
 
 	g3_start_frame(0); // ** Accounted for
 	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, EDITOR_DEFAULT_FOV);
+
+	continuePathTracing();
 }
 void FredRenderer::resize(int width, int height) {
 	// Make sure the following call targets the right view port

@@ -204,6 +204,11 @@ public:
 	tcache_slot_vulkan* getTextureSlot(int handle);
 
 	/**
+	 * @brief Get one bitmap handle for each 2D texture on the GPU. This is for debugging.
+	 */
+	static SCP_vector<int> getResident2DTextures();
+
+	/**
 	 * @brief Upload a cubemap bitmap as a cubemap if it has not been uploaded yet
 	 * @param[in] handle bitmap handle of a DDS cubemap (compressed or not) or a cubemap render target
 	 * @return true if the handle now has a cubemap image view

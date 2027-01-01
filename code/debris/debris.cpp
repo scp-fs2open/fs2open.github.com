@@ -1229,16 +1229,30 @@ void calc_debris_physics_properties( physics_info *pi, vec3d *mins, vec3d *maxs,
 	pi->I_body_inv.vec.fvec.xyz.z = 12.0f / (pi->mass *  (dx*dx + dy*dy));
 }
 
+void debris_set_render_params(model_render_params* render_info, const object* objp)
+{
+	const debris& db = Debris[objp->instance];
+
+	render_info->set_object_number(OBJ_INDEX(objp));
+
+	// Use a different texture depending on the species
+	//WMC - Someday, we should have glowing debris.
+	if (db.species >= 0 && model_get(db.model_num)->n_textures == 1) {
+		render_info->set_base_texture_override(Species_info[db.species].debris_texture.bitmap_id);
+	}
+
+	if (db.model_instance_num >= 0)
+		render_info->set_replacement_textures(model_get_instance(db.model_instance_num)->texture_replace);
+}
+
 /**
 * Renders debris
 */
 void debris_render(object * obj, model_draw_list *scene)
 {
-	int			num, swapped;
-	bool		did_swap = false;
+	int			num;
 	debris		*db;
 
-	swapped = -1;
 	num = obj->instance;
 
 	Assert(num >= 0 && num < (int)Debris.size());
@@ -1246,21 +1260,7 @@ void debris_render(object * obj, model_draw_list *scene)
 
 	Assert(db->flags[Debris_Flags::Used]);
 
-	texture_info *tbase = nullptr;
-
 	auto pm = model_get(db->model_num);
-
-	// Swap in a different texture depending on the species
-	if (db->species >= 0)
-	{
-		//WMC - Someday, we should have glowing debris.
-		if ( pm->n_textures == 1 ) {
-			tbase = &pm->maps[0].textures[TM_BASE_TYPE];
-			swapped = tbase->GetTexture();
-			tbase->SetTexture(Species_info[db->species].debris_texture.bitmap_id);
-			did_swap = true;
-		}
-	}
 
 	polymodel_instance *pmi = nullptr;
 	if (db->model_instance_num >= 0)
@@ -1279,7 +1279,7 @@ void debris_render(object * obj, model_draw_list *scene)
 	}
 
 	model_render_params render_info;
-	render_info.set_object_number(OBJ_INDEX(obj));
+	debris_set_render_params(&render_info, obj);
 
 	if ( db->is_hull ) {
 		MONITOR_INC(NumHullDebrisRend, 1);
@@ -1288,14 +1288,7 @@ void debris_render(object * obj, model_draw_list *scene)
 		// render_info.set_flags(MR_NO_LIGHTING);
 	}
 
-	if (db->model_instance_num >= 0)
-		render_info.set_replacement_textures(model_get_instance(db->model_instance_num)->texture_replace);
-
 	submodel_render_queue( &render_info, scene, pm, pmi, db->submodel_num, &obj->orient, &obj->pos );
-
-	if (did_swap)	{
-		tbase->SetTexture(swapped);
-	}
 }
 
 bool debris_is_generic(const debris *db)

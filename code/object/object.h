@@ -124,6 +124,7 @@ extern const size_t Num_object_flag_descriptions;
 
 struct dock_instance;
 class model_draw_list;
+class model_render_params;
 class polymodel;
 struct polymodel_instance;
 
@@ -274,6 +275,7 @@ void obj_queue_render(object* obj, model_draw_list* scene);
 
 //Sorts and renders all the ojbects
 void obj_render_all(const std::function<void(object*)>& render_function, bool* render_viewer_last );
+int obj_in_view_cone(object* objp);
 
 //move all objects for the current frame
 void obj_move_all(float frametime);		// moves all objects
@@ -389,6 +391,12 @@ polymodel_instance *object_get_model_instance(const object *objp);
 
 void obj_render_queue_all();
 
+// Draws the opaque models of a scene with the deferred path. Call gr_deferred_lighting_begin(), model_draw_list::init() and
+// the functions that add the models to the scene before.
+void obj_render_deferred_models(model_draw_list* scene);
+// Draws the other parts of the scene after obj_render_deferred_models(): transparent models, outlines, insignias and arcs
+void obj_render_transparent_models(model_draw_list* scene);
+
 /**
  * @brief Compares two object pointers and determines if they refer to the same object
  *
@@ -431,6 +439,8 @@ void physics_apply_pstate_to_object(object* objp, const physics_snapshot& source
  * @author Mike Nelson
  */
 int obj_raw_pof_create(const char* pof_filename, const matrix* orient, const vec3d* pos);
+// Sets the render parameters of the object for model_render_queue(). This does not change the object.
+void raw_pof_set_render_params(model_render_params* render_info, const object* objp);
 
 /**
  * @brief Occupancy snapshot of the object/ship/weapon pools, for the profiler overlay's memory panel

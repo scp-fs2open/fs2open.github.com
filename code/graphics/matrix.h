@@ -25,6 +25,11 @@ void gr_capture_scene_camera(const vec3d& view_position);
 // origin at offsets that turn with the ship and move with its sway, so the camera needs both, and the orientation last frame.
 void gr_begin_cockpit_camera(const matrix* ship_orient, const matrix* ship_last_orient, const vec3d* sway);
 void gr_end_cockpit_camera();
+// Transforms view coordinates of the current camera to clip coordinates of its last frame, for points that did not move in the
+// world. During the cockpit pass, this is the cockpit camera, and the points move with the cockpit. view is the view matrix of
+// the current camera. Returns false and an identity matrix if it is not invertible. As gr_get_scene_reprojection(), it stays
+// exact far from the origin.
+bool gr_get_view_reprojection(const matrix4& view, matrix4* reprojection, float viewport_rect[4]);
 // Transforms clip coordinates of the scene camera to those of its last frame, for points that did not move in the world. It
 // stays exact far from the origin, where a product of matrices with the camera position does not. viewport_rect is the xy
 // offset and the zw size as fractions of the target.
@@ -34,6 +39,10 @@ void gr_get_velocity_uniforms(graphics::velocity_camera_data* out);
 // The camera moved discontinuously, so temporal effects must not reuse earlier frames.
 void gr_reset_temporal_history();
 bool gr_consume_temporal_reset();
+// These counts let a temporal effect find a reset, or a scene without the effect, since its last use. In VR, each eye has
+// its own scene count.
+uint32_t gr_get_temporal_reset_count();
+uint32_t gr_get_scene_camera_count();
 
 void gr_matrix_on_frame();
 

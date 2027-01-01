@@ -5,6 +5,7 @@
 #include "graphics/2d.h"
 #include "graphics/shadows.h"
 #include "graphics/ssao.h"
+#include "graphics/path_tracing.h"
 #include "lighting/lighting_profiles.h"
 #include "camera/camera.h"
 #include "cmdline/cmdline.h"
@@ -190,6 +191,11 @@ public:
 	// Session-only change of the SSAO test settings. See Ssao_settings in ssao.h.
 	static void setSsaoSettings(const ssao_settings& settings) {
 		Ssao_settings = settings;
+	}
+
+	// The lab restores these settings when it closes. See Path_tracing_settings in path_tracing.h.
+	static void setPathTracingSettings(const path_tracing_settings& settings) {
+		Path_tracing_settings = settings;
 	}
 
 	// Session-only override, same as setRtShadowSamples -- does not touch the persisted

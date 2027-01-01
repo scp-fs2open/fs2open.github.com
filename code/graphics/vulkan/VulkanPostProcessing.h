@@ -6,6 +6,7 @@
 #include "VulkanMemory.h"
 #include "VulkanConstants.h"
 #include "VulkanPerFrameUbo.h"
+#include "VulkanDeferredLights.h"
 
 #include <array>
 #include <vulkan/vulkan.hpp>
@@ -14,6 +15,9 @@
 namespace graphics::vulkan {
 
 struct RenderTarget;
+class VulkanLightTest;
+class VulkanPathTracing;
+class VulkanRtDebug;
 
 /**
  * @brief Shared drawing infrastructure for post-processing subsystems
@@ -62,6 +66,21 @@ struct PostProcessContext {
 	 * Safe to call on a partially-created or already-destroyed target.
 	 */
 	void destroyTarget(RenderTarget& rt) const;
+
+	/**
+	 * @brief Make a target again if it does not have this size
+	 *
+	 * The deletion queue gets the old image, so the GPU can still use it.
+	 */
+	bool resizeTarget(RenderTarget& rt, vk::Extent2D extent, vk::Format format, vk::ImageUsageFlags usage) const;
+
+	/**
+	 * @brief The same for an image that compute shaders read and write
+	 *
+	 * The image is always in the general layout. It can also be the source of a copy.
+	 * @param cmd Active command buffer (must be outside a render pass)
+	 */
+	bool resizeStorageTarget(vk::CommandBuffer cmd, RenderTarget& rt, vk::Extent2D extent, vk::Format format) const;
 
 	/**
 	 * @brief Create a single-mip 2D image + view backed by GPU-only memory
@@ -478,7 +497,7 @@ private:
 };
 
 /**
- * @brief Per-pixel screen motion for FSR
+ * @brief Per-pixel screen motion for FSR and the denoiser
  *
  * Holds the total motion of each pixel since last frame, in image UV units, unjittered, pointing at where the
  * pixel was. Resources are created on first use, because most configurations never need them.
@@ -516,6 +535,40 @@ private:
 	RenderTarget m_depth;        // the depth that motion belongs to, including the cockpit, on the cockpit's projection
 	vk::RenderPass m_renderPass;
 	vk::Framebuffer m_framebuffer;
+};
+
+/**
+ * @brief Debug view that shows all resident 2D textures through the bindless table (-gr_bindless_debug)
+ *
+ * A compute shader draws a grid of textures into a storage image. The final blit then shows this
+ * image and not the scene. The grid shows a new page of textures at a fixed interval.
+ *
+ * The resources are created on first use. The image size is fixed, so a resize does not change it.
+ */
+class VulkanBindlessDebug {
+public:
+	void init(PostProcessContext& ctx) { m_ctx = &ctx; }
+	void shutdown();
+
+	/**
+	 * @brief Draw the grid
+	 * @param cmd Active command buffer (must be outside a render pass)
+	 */
+	void execute(vk::CommandBuffer cmd);
+
+	// The view to show, or a null view if the last execute() drew nothing
+	vk::ImageView outputView() const { return m_outputValid ? m_output.view : vk::ImageView(); }
+
+private:
+	bool createResources();
+
+	PostProcessContext* m_ctx = nullptr;
+	RenderTarget m_output;
+	vk::UniqueDescriptorSetLayout m_setLayout;
+	vk::UniquePipelineLayout m_pipelineLayout;
+	bool m_failed = false;
+	bool m_outputValid = false;
+	size_t m_loggedPage = SIZE_MAX;
 };
 
 /**
@@ -595,14 +648,25 @@ public:
 	bool onResize();
 
 	/**
-	 * @brief Accumulate all scene lights into the G-buffer composite
+	 * @brief Add lights to the G-buffer composite
 	 * @param cmd Active command buffer (must be outside a render pass)
 	 * @param ssaoView The CORTAO occlusion for the ambient light, or a null view for no SSAO
 	 */
-	void render(vk::CommandBuffer cmd, vk::ImageView ssaoView);
+	void render(vk::CommandBuffer cmd, vk::ImageView ssaoView, const DeferredLightList& list);
 
 private:
+	// The offsets and sizes in the uniform buffer for one render() call
+	struct UniformLayout {
+		uint32_t globalOffset = 0;
+		uint32_t lightOffset = 0;
+		uint32_t lightSize = 0;
+		uint32_t matrixOffset = 0;
+		uint32_t matrixSize = 0;
+		uint32_t lightCount = 0; // Smaller than the list if the buffer is too small
+	};
+
 	bool createLightAccumFramebuffer();
+	bool packLights(const SCP_vector<DeferredLight>& lights, UniformLayout& layout);
 
 	// Light volume meshes (sphere + cylinder for positional lights)
 	struct LightVolumeMesh {
@@ -618,14 +682,8 @@ private:
 	bool initLightAccumPass();
 
 	// Sized for a generous simultaneous-light budget so a large battle (many ships'
-	// weapons fire, thrusters, explosions, muzzle flashes) can't silently exceed
-	// it -- render()'s overflow check skips the ENTIRE light-accumulation pass for
-	// the frame (every light, including directional/ambient, not just whichever
-	// light pushed it over) when this is undersized. Confirmed in the wild: a
-	// mission log showed "Deferred UBO overflow (270464 > 262144)" repeatedly at
-	// the old 256KB size, i.e. the light count was hovering right at capacity and
-	// tipping over as dynamic lights came and went, blacking out lighting for
-	// those frames entirely.
+	// weapons fire, thrusters, explosions, muzzle flashes) can't exceed it. An
+	// overflow removes the last lights of the list, and shows a warning one time.
 	//
 	// Per-light cost is (sizeof(deferred_light_data) + sizeof(matrix_uniforms)),
 	// each independently rounded up to minUniformBufferOffsetAlignment (device-
@@ -635,7 +693,7 @@ private:
 	// Sized well above the ~5000-object limit because particles, glowpoints, etc.
 	// can each contribute lights, so the effective ceiling is much higher than the
 	// object count. At ~8MB the buffer is cheap next to the frame's render targets,
-	// so we over-provision rather than risk the all-or-nothing overflow above.
+	// so we over-provision rather than risk missing lights.
 	static constexpr uint32_t DEFERRED_MAX_LIGHTS = 16384;
 	static constexpr uint32_t DEFERRED_UBO_SIZE = 64 * 1024 + DEFERRED_MAX_LIGHTS * 512; // ~8.06MB
 
@@ -990,8 +1048,8 @@ private:
  */
 class VulkanPostProcessor {
 public:
-	VulkanPostProcessor() = default;
-	~VulkanPostProcessor() = default;
+	VulkanPostProcessor();
+	~VulkanPostProcessor();
 
 	// Non-copyable
 	VulkanPostProcessor(const VulkanPostProcessor&) = delete;
@@ -1174,7 +1232,8 @@ public:
 
 	void executeMotionVectors(vk::CommandBuffer cmd)
 	{
-		if (m_velocityActive) {
+		// Only FSR uses this result. The denoiser reads the drawn motion.
+		if (m_upscalerActive) {
 			copySceneDepth(cmd);
 			m_motionVectors.execute(cmd, m_sceneDepthCopy.view);
 		}
@@ -1188,6 +1247,9 @@ public:
 	void prepareUpscaler();
 
 	void executeUpscaler(vk::CommandBuffer cmd);
+
+	void executeBindlessDebug(vk::CommandBuffer cmd) { m_bindlessDebug.execute(cmd); }
+	void executeRtDebug(vk::CommandBuffer cmd);
 
 	uint32_t sceneColorAttachmentCount() const
 	{
@@ -1362,7 +1424,8 @@ public:
 	 *
 	 * @param cmd Active command buffer (must be outside a render pass)
 	 */
-	void renderDeferredLights(vk::CommandBuffer cmd) { m_lighting.render(cmd, m_cortao.execute(cmd, m_upscalerActive)); }
+	void renderDeferredLights(vk::CommandBuffer cmd);
+
 
 	// ========== Shadow Map ==========
 
@@ -1510,6 +1573,10 @@ private:
 	// ---- Fog / volumetric nebula (self-contained subsystem) ----
 	VulkanFog m_fog;
 	VulkanMotionVectors m_motionVectors;
+	VulkanBindlessDebug m_bindlessDebug;
+	std::unique_ptr<VulkanRtDebug> m_rtDebug;
+	std::unique_ptr<VulkanLightTest> m_lightTest;
+	std::unique_ptr<VulkanPathTracing> m_pathTracing;
 	bool createVelocitySceneResources();
 	bool m_velocityActive = false;
 	vk::RenderPass m_velocitySceneRenderPass;

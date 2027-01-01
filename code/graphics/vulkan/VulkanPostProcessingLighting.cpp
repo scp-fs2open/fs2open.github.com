@@ -8,6 +8,7 @@
 #include "VulkanTexture.h"
 #include "VulkanPipeline.h"
 #include "VulkanDescriptorManager.h"
+#include "VulkanRaytracing.h"
 #include "graphics/openxr.h"
 #include "graphics/util/uniform_structs.h"
 #include "graphics/util/primitives.h"
@@ -340,30 +341,132 @@ bool VulkanDeferredLighting::onResize()
 	return createLightAccumFramebuffer();
 }
 
-namespace ltp = lighting_profiles;
+namespace {
 
-static graphics::deferred_light_data* prepare_light_uniforms(light& l, uint8_t* dest, const ltp::profile* lp)
+// Writes the values that deferred-f.sdr uses for one light
+void packLight(const DeferredLight& l, graphics::deferred_light_data& data, graphics::matrix_uniforms& matrices)
 {
-	auto* light_data = reinterpret_cast<graphics::deferred_light_data*>(dest);
-	memset(light_data, 0, sizeof(graphics::deferred_light_data));
+	const light& source = l.source;
+	memset(&data, 0, sizeof(data));
+	memset(&matrices, 0, sizeof(matrices));
 
-	light_data->lightType = static_cast<int>(l.type);
+	data.lightType = static_cast<int>(source.type);
+	data.diffuseLightColor = l.color;
+	data.sourceRadius = l.sourceRadius;
+	data.enable_shadows = l.shadow ? 1 : 0;
 
-	float intensity =
-		(Lighting_mode == lighting_mode::COCKPIT) ? lp->cockpit_light_intensity_modifier.handle(l.intensity) : l.intensity;
+	if (source.type == Light_Type::Directional) {
+		vec3d light_dir;
+		vm_vec_copy_scale(&light_dir, &source.vec, -1.0f);
+		vm_vec_transform(&data.lightDir, &light_dir, &gr_view_matrix, false);
+	}
+	if (source.type == Light_Type::Directional || source.type == Light_Type::Ambient) {
+		matrices.modelViewMatrix = gr_env_texture_matrix;
+		return;
+	}
 
-	vec3d diffuse;
-	diffuse.xyz.x = l.r * intensity;
-	diffuse.xyz.y = l.g * intensity;
-	diffuse.xyz.z = l.b * intensity;
+	data.lightRadius = l.radius;
+	data.scale = vm_vec_new(l.radius * 1.05f, l.radius * 1.05f, l.radius * 1.05f);
+	if (source.type == Light_Type::Tube) {
+		data.scale.xyz.z = vm_vec_dist(&source.vec, &source.vec2) + l.radius * 2.0f;
 
-	light_data->diffuseLightColor = diffuse;
-	light_data->enable_shadows = 0;
-	light_data->sourceRadius = l.source_radius;
-	return light_data;
+		vec3d dir, position;
+		matrix orient;
+		vm_vec_normalized_dir(&dir, &source.vec, &source.vec2);
+		vm_vector_2_matrix_norm(&orient, &dir, nullptr, nullptr);
+		vm_vec_scale_sub(&position, &source.vec2, &dir, source.radb);
+		g3_start_instance_matrix(&position, &orient, true);
+	} else {
+		if (source.type == Light_Type::Cone) {
+			data.dualCone = (source.flags & LF_DUAL_CONE) ? 1 : 0;
+			data.coneAngle = source.cone_angle;
+			data.coneInnerAngle = source.cone_inner_angle;
+			vm_vec_transform(&data.coneDir, &source.vec2, &gr_view_matrix, false);
+		}
+		g3_start_instance_matrix(&source.vec, &vmd_identity_matrix, true);
+	}
+	matrices.modelViewMatrix = gr_model_view_matrix;
+	matrices.projMatrix = gr_projection_matrix;
+	g3_done_instance(true);
 }
 
-void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoView)
+} // namespace
+
+bool VulkanDeferredLighting::packLights(const SCP_vector<DeferredLight>& lights, UniformLayout& layout)
+{
+	auto* uboMapped = static_cast<uint8_t*>(m_ctx->memoryManager->mapMemory(m_deferredUBOAlloc));
+	if (!uboMapped) {
+		return false;
+	}
+
+	const uint32_t uboAlign = getRendererInstance()->getMinUniformBufferOffsetAlignment();
+	const auto alignUp = [uboAlign](size_t v) {
+		return (static_cast<uint32_t>(v) + uboAlign - 1) & ~(uboAlign - 1);
+	};
+
+	// Layout within this pass's region:
+	// [0]: deferred_global_data (header)
+	// [aligned offset 1..N]: deferred_light_data per light
+	// [aligned offset N+1..2N]: matrix_uniforms per light
+	const uint32_t globalDataSize = alignUp(sizeof(graphics::deferred_global_data));
+	layout.lightSize = alignUp(sizeof(graphics::deferred_light_data));
+	layout.matrixSize = alignUp(sizeof(graphics::matrix_uniforms));
+
+	const uint32_t maxLights = (DEFERRED_UBO_SIZE - globalDataSize) / (layout.lightSize + layout.matrixSize);
+	layout.lightCount = std::min(static_cast<uint32_t>(lights.size()), maxLights);
+	if (layout.lightCount < lights.size()) {
+		// Fire a release-visible warning once so a user who hits this knows to
+		// report it and we know to bump DEFERRED_MAX_LIGHTS / DEFERRED_UBO_SIZE.
+		// Subsequent overflows this session only log quietly to avoid spam.
+		static bool warned_deferred_ubo_overflow = false;
+		if (!warned_deferred_ubo_overflow) {
+			warned_deferred_ubo_overflow = true;
+			ReleaseWarning(LOCATION,
+				"Deferred lighting UBO overflow: the frame has %d lights but the buffer has space for only %u. "
+				"Some lights will not be rendered. Please report this so "
+				"the deferred light budget (DEFERRED_MAX_LIGHTS) can be increased.",
+				static_cast<int>(lights.size()), maxLights);
+		} else {
+			nprintf(("vulkan", "VulkanPostProcessor: Deferred UBO overflow (%d > %u), skipping lights\n",
+				static_cast<int>(lights.size()), maxLights));
+		}
+	}
+
+	// Nothing may pack over bytes another pass could still be reading. The scene and
+	// cockpit passes share one command buffer, so the second would otherwise clobber
+	// the first before either ran; and flip() waits only on the fence of the slot it
+	// reuses, so frame N+1 packs while frame N's light draws may still be executing.
+	const uint32_t regionIndex = (static_cast<uint32_t>(openxr_get_current_eye()) * DEFERRED_UBO_REGIONS)
+	                           + (getDescriptorManager()->getCurrentFrame() * static_cast<uint32_t>(lighting_mode::MAX_LIGHTING_MODES))
+	                           + static_cast<uint32_t>(Lighting_mode);
+	layout.globalOffset = regionIndex * DEFERRED_UBO_SIZE;
+	layout.lightOffset = layout.globalOffset + globalDataSize;
+	layout.matrixOffset = layout.lightOffset + layout.lightCount * layout.lightSize;
+
+	auto* header = reinterpret_cast<graphics::deferred_global_data*>(uboMapped + layout.globalOffset);
+	memset(header, 0, sizeof(graphics::deferred_global_data));
+	// Same as the OpenGL backend: deferred-f.sdr normalizes gl_FragCoord against these to
+	// sample the G-buffer, so they must describe the G-buffer, not gr_screen. resize() keeps
+	// sceneExtent equal to gr_screen today, which is why deriving it from the extent is a
+	// no-op here -- but it states the actual requirement instead of relying on that.
+	header->invScreenWidth = 1.0f / static_cast<float>(m_ctx->sceneExtent.width);
+	header->invScreenHeight = 1.0f / static_cast<float>(m_ctx->sceneExtent.height);
+	header->nearPlane = gr_near_plane;
+	shadows_fill_deferred_global_data(*header);
+
+	for (uint32_t i = 0; i < layout.lightCount; ++i) {
+		packLight(lights[i],
+			*reinterpret_cast<graphics::deferred_light_data*>(uboMapped + layout.lightOffset + i * layout.lightSize),
+			*reinterpret_cast<graphics::matrix_uniforms*>(uboMapped + layout.matrixOffset + i * layout.matrixSize));
+	}
+
+	m_ctx->memoryManager->flushMemory(m_deferredUBOAlloc, layout.globalOffset,
+		layout.matrixOffset + layout.lightCount * layout.matrixSize - layout.globalOffset);
+	m_ctx->memoryManager->unmapMemory(m_deferredUBOAlloc);
+	return true;
+}
+
+void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoView, const DeferredLightList& list)
 {
 	TRACE_SCOPE(tracing::ApplyLights);
 
@@ -389,108 +492,18 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 
 	GR_DEBUG_SCOPE("Build buffer data");
 
-	// Sort lights by type (same stable sort as OpenGL)
-	std::stable_sort(Lights.begin(), Lights.end(), light_compare_by_type);
-
-	// Categorize lights
-	SCP_vector<light> full_frame_lights;
-	SCP_vector<light> sphere_lights;
-	SCP_vector<light> cylinder_lights;
-	for (auto& l : Lights) {
-		switch (l.type) {
-		case Light_Type::Directional:
-			full_frame_lights.push_back(l);
-			break;
-		case Light_Type::Cone:
-		case Light_Type::Point:
-			sphere_lights.push_back(l);
-			break;
-		case Light_Type::Tube:
-			cylinder_lights.push_back(l);
-			break;
-		case Light_Type::Ambient:
-			break;
-		}
-	}
-
-	// Add ambient light
-	{
-		light& l = full_frame_lights.emplace_back();
-		memset(&l, 0, sizeof(light));
-		vec3d ambient;
-		gr_get_ambient_light(&ambient);
-		l.r = ambient.xyz.x;
-		l.g = ambient.xyz.y;
-		l.b = ambient.xyz.z;
-		l.type = Light_Type::Ambient;
-		l.intensity = 1.f;
-		l.source_radius = 0.f;
-	}
-
-	size_t total_lights = full_frame_lights.size() + sphere_lights.size() + cylinder_lights.size();
-	if (total_lights == 0) {
+	UniformLayout layout;
+	if (!packLights(list.lights, layout)) {
 		return;
 	}
 
-	// Map UBO and pack data
-	auto* uboMapped = static_cast<uint8_t*>(m_ctx->memoryManager->mapMemory(m_deferredUBOAlloc));
-	if (!uboMapped) {
-		return;
+	const bool shadowsEnabled = m_shadow->isInitialized() && Shadow_quality != ShadowQuality::Disabled;
+	if (shadowsEnabled) {
+		shadow_cascade_params_bind_deferred();
 	}
 
-	// Determine alignment requirement
-	uint32_t uboAlign = getRendererInstance()->getMinUniformBufferOffsetAlignment();
-	auto alignUp = [uboAlign](uint32_t v) -> uint32_t {
-		return (v + uboAlign - 1) & ~(uboAlign - 1);
-	};
-
-	// Layout within this pass's region:
-	// [0]: deferred_global_data (header)
-	// [aligned offset 1..N]: deferred_light_data per light
-	// [aligned offset N+1..2N]: matrix_uniforms per light
-	uint32_t globalDataSize = alignUp(static_cast<uint32_t>(sizeof(graphics::deferred_global_data)));
-	uint32_t lightDataSize = alignUp(static_cast<uint32_t>(sizeof(graphics::deferred_light_data)));
-	uint32_t matrixDataSize = alignUp(static_cast<uint32_t>(sizeof(graphics::matrix_uniforms)));
-
-	uint32_t lightDataOffset = globalDataSize;
-	uint32_t matrixDataOffset = lightDataOffset + (static_cast<uint32_t>(total_lights) * lightDataSize);
-	uint32_t totalUBOSize = matrixDataOffset + (static_cast<uint32_t>(total_lights) * matrixDataSize);
-
-	if (totalUBOSize > DEFERRED_UBO_SIZE) {
-		// Fire a release-visible warning once so a user who hits this knows to
-		// report it and we know to bump DEFERRED_MAX_LIGHTS / DEFERRED_UBO_SIZE.
-		// Subsequent overflows this session only log quietly to avoid spam.
-		static bool warned_deferred_ubo_overflow = false;
-		if (!warned_deferred_ubo_overflow) {
-			warned_deferred_ubo_overflow = true;
-			ReleaseWarning(LOCATION,
-				"Deferred lighting UBO overflow: needed %u bytes but the buffer is only %u "
-				"(%d lights this frame). Some lights will not be rendered. Please report this so "
-				"the deferred light budget (DEFERRED_MAX_LIGHTS) can be increased.",
-				totalUBOSize, DEFERRED_UBO_SIZE, static_cast<int>(total_lights));
-		} else {
-			nprintf(("vulkan", "VulkanPostProcessor: Deferred UBO overflow (%u > %u), skipping lights\n", totalUBOSize, DEFERRED_UBO_SIZE));
-		}
-		m_ctx->memoryManager->unmapMemory(m_deferredUBOAlloc);
-		return;
-	}
-
-	// Nothing may pack over bytes another pass could still be reading. The scene and
-	// cockpit passes share one command buffer, so the second would otherwise clobber
-	// the first before either ran; and flip() waits only on the fence of the slot it
-	// reuses, so frame N+1 packs while frame N's light draws may still be executing.
-	const uint32_t regionIndex = (static_cast<uint32_t>(openxr_get_current_eye()) * DEFERRED_UBO_REGIONS)
-	                           + (descriptorMgr->getCurrentFrame() * static_cast<uint32_t>(lighting_mode::MAX_LIGHTING_MODES))
-	                           + static_cast<uint32_t>(Lighting_mode);
-	const uint32_t regionBase = regionIndex * DEFERRED_UBO_SIZE;
-
-	lightDataOffset += regionBase;
-	matrixDataOffset += regionBase;
-
-	// Pack global header
-	auto lp = ltp::current();
 	// Determine if environment maps are available
-	bool envMapAvailable = (ENVMAP > 0);
+	bool envMapAvailable = (ENVMAP > 0) && list.environment;
 	tcache_slot_vulkan* envMapSlot = nullptr;
 	tcache_slot_vulkan* irrMapSlot = nullptr;
 	if (envMapAvailable) {
@@ -507,179 +520,6 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		}
 	}
 
-	{
-		auto* header = reinterpret_cast<graphics::deferred_global_data*>(uboMapped + regionBase);
-		memset(header, 0, sizeof(graphics::deferred_global_data));
-		// Same as the OpenGL backend: deferred-f.sdr normalizes gl_FragCoord against these to
-		// sample the G-buffer, so they must describe the G-buffer, not gr_screen. resize() keeps
-		// sceneExtent equal to gr_screen today, which is why deriving it from the extent is a
-		// no-op here -- but it states the actual requirement instead of relying on that.
-		header->invScreenWidth = 1.0f / static_cast<float>(m_ctx->sceneExtent.width);
-		header->invScreenHeight = 1.0f / static_cast<float>(m_ctx->sceneExtent.height);
-		header->nearPlane = gr_near_plane;
-		shadows_fill_deferred_global_data(*header);
-
-		if (m_shadow->isInitialized() && Shadow_quality != ShadowQuality::Disabled) {
-			shadow_cascade_params_bind_deferred();
-		}
-	}
-
-	// Pack per-light data
-	size_t lightIdx = 0;
-	int shadowedDirectionalCount = 0;
-	// Cascade shadow maps are only ever built for a single light (Static_light.front()),
-	// so only raytraced shadows can shadow more than one directional light here -- a second
-	// light reading the first light's cascade data would produce incorrect shadows.
-	int maxShadowedDirectionalLights = shadows_use_raytracing() ? Max_rt_shadow_lights : 1;
-
-	for (auto& l : full_frame_lights) {
-		auto* ld = prepare_light_uniforms(l, uboMapped + lightDataOffset + (lightIdx * lightDataSize), lp);
-
-		if (l.type == Light_Type::Directional) {
-			if (m_shadow->isInitialized() && Shadow_quality != ShadowQuality::Disabled
-			    && shadowedDirectionalCount < maxShadowedDirectionalLights) {
-				ld->enable_shadows = 1;
-				++shadowedDirectionalCount;
-			} else {
-				ld->enable_shadows = 0;
-			}
-
-			vec4 light_dir;
-			light_dir.xyzw.x = -l.vec.xyz.x;
-			light_dir.xyzw.y = -l.vec.xyz.y;
-			light_dir.xyzw.z = -l.vec.xyz.z;
-			light_dir.xyzw.w = 0.0f;
-			vec4 view_dir;
-			vm_vec_transform(&view_dir, &light_dir, &gr_view_matrix);
-			ld->lightDir.xyz.x = view_dir.xyzw.x;
-			ld->lightDir.xyz.y = view_dir.xyzw.y;
-			ld->lightDir.xyz.z = view_dir.xyzw.z;
-		}
-
-		// Matrix: env texture matrix for full-frame lights
-		auto* md = reinterpret_cast<graphics::matrix_uniforms*>(uboMapped + matrixDataOffset + (lightIdx * matrixDataSize));
-		memset(md, 0, sizeof(graphics::matrix_uniforms));
-		md->modelViewMatrix = gr_env_texture_matrix;
-		++lightIdx;
-	}
-
-	// Decide which local (point/tube/cone) lights get raytraced shadows this frame. This
-	// cap is independent of maxShadowedDirectionalLights above -- directional and local
-	// lights have very different per-mission counts, so one slider can't sensibly tune
-	// both. Priority is nearest-to-camera first, ranked across both light-volume groups
-	// together (sphere_lights covers point/cone, cylinder_lights covers tube) so the cap
-	// isn't biased toward whichever group happens to be packed first.
-	SCP_vector<bool> sphereLightShadowed(sphere_lights.size(), false);
-	SCP_vector<bool> cylinderLightShadowed(cylinder_lights.size(), false);
-	if (shadows_use_raytraced_local_lights() && m_shadow->isInitialized() && Shadow_quality != ShadowQuality::Disabled) {
-		struct LocalLightCandidate {
-			float dist_sq;
-			bool is_cylinder;
-			size_t index;
-		};
-		SCP_vector<LocalLightCandidate> candidates;
-		candidates.reserve(sphere_lights.size() + cylinder_lights.size());
-
-		auto distSqToEye = [](const vec3d& pos) {
-			vec3d diff;
-			vm_vec_sub(&diff, &pos, &Eye_position);
-			return vm_vec_mag_squared(&diff);
-		};
-
-		for (size_t i = 0; i < sphere_lights.size(); ++i) {
-			// e.g. WRT_LASER weapon bolt lights -- these fire far too often to be worth
-			// raytracing a shadow for, and excluding them here is a large, cheap cut to
-			// the number of lights this selection has to consider every frame.
-			if (sphere_lights[i].flags & LF_NO_RT_SHADOW) {
-				continue;
-			}
-			candidates.push_back({distSqToEye(sphere_lights[i].vec), false, i});
-		}
-		for (size_t i = 0; i < cylinder_lights.size(); ++i) {
-			if (cylinder_lights[i].flags & LF_NO_RT_SHADOW) {
-				continue;
-			}
-			candidates.push_back({distSqToEye(cylinder_lights[i].vec), true, i});
-		}
-
-		std::sort(candidates.begin(), candidates.end(), [](const LocalLightCandidate& a, const LocalLightCandidate& b) {
-			return a.dist_sq < b.dist_sq;
-		});
-
-		size_t shadowCount = std::min(candidates.size(), static_cast<size_t>(std::max(Max_rt_shadow_local_lights, 0)));
-		for (size_t i = 0; i < shadowCount; ++i) {
-			if (candidates[i].is_cylinder) {
-				cylinderLightShadowed[candidates[i].index] = true;
-			} else {
-				sphereLightShadowed[candidates[i].index] = true;
-			}
-		}
-	}
-
-	for (size_t sphereIdx = 0; sphereIdx < sphere_lights.size(); ++sphereIdx) {
-		light& l = sphere_lights[sphereIdx];
-		auto* ld = prepare_light_uniforms(l, uboMapped + lightDataOffset + (lightIdx * lightDataSize), lp);
-
-		if (l.type == Light_Type::Cone) {
-			ld->dualCone = (l.flags & LF_DUAL_CONE) ? 1 : 0;
-			ld->coneAngle = l.cone_angle;
-			ld->coneInnerAngle = l.cone_inner_angle;
-			ld->coneDir = l.vec2;
-		}
-		ld->enable_shadows = sphereLightShadowed[sphereIdx] ? 1 : 0;
-		float rad = (Lighting_mode == lighting_mode::COCKPIT)
-						? lp->cockpit_light_radius_modifier.handle(MAX(l.rada, l.radb))
-						: MAX(l.rada, l.radb);
-		ld->lightRadius = rad;
-		ld->scale.xyz.x = rad * 1.05f;
-		ld->scale.xyz.y = rad * 1.05f;
-		ld->scale.xyz.z = rad * 1.05f;
-
-		// Matrix: model-view + projection for light volume
-		auto* md = reinterpret_cast<graphics::matrix_uniforms*>(uboMapped + matrixDataOffset + (lightIdx * matrixDataSize));
-		g3_start_instance_matrix(&l.vec, &vmd_identity_matrix, true);
-		md->modelViewMatrix = gr_model_view_matrix;
-		md->projMatrix = gr_projection_matrix;
-		g3_done_instance(true);
-		++lightIdx;
-	}
-
-	for (size_t cylinderIdx = 0; cylinderIdx < cylinder_lights.size(); ++cylinderIdx) {
-		light& l = cylinder_lights[cylinderIdx];
-		auto* ld = prepare_light_uniforms(l, uboMapped + lightDataOffset + (lightIdx * lightDataSize), lp);
-		float rad =
-			(Lighting_mode == lighting_mode::COCKPIT) ? lp->cockpit_light_radius_modifier.handle(l.radb) : l.radb;
-		ld->lightRadius = rad;
-		ld->lightType = LT_TUBE;
-		ld->enable_shadows = cylinderLightShadowed[cylinderIdx] ? 1 : 0;
-
-		vec3d a;
-		vm_vec_sub(&a, &l.vec, &l.vec2);
-		auto length = vm_vec_mag(&a);
-		length += ld->lightRadius * 2.0f;
-
-		ld->scale.xyz.x = rad * 1.05f;
-		ld->scale.xyz.y = rad * 1.05f;
-		ld->scale.xyz.z = length;
-
-		// Matrix: oriented instance matrix for cylinder
-		auto* md = reinterpret_cast<graphics::matrix_uniforms*>(uboMapped + matrixDataOffset + (lightIdx * matrixDataSize));
-		vec3d dir, newPos;
-		matrix orient;
-		vm_vec_normalized_dir(&dir, &l.vec, &l.vec2);
-		vm_vector_2_matrix_norm(&orient, &dir, nullptr, nullptr);
-		vm_vec_scale_sub(&newPos, &l.vec2, &dir, l.radb);
-
-		g3_start_instance_matrix(&newPos, &orient, true);
-		md->modelViewMatrix = gr_model_view_matrix;
-		md->projMatrix = gr_projection_matrix;
-		g3_done_instance(true);
-		++lightIdx;
-	}
-
-	m_ctx->memoryManager->flushMemory(m_deferredUBOAlloc, regionBase, totalUBOSize);
-	m_ctx->memoryManager->unmapMemory(m_deferredUBOAlloc);
-
 	GR_DEBUG_SCOPE("Render light geometry");
 
 	// Both fullscreen and volume lights use the same vertex layout (POSITION3).
@@ -689,7 +529,7 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 	vertex_layout volLayout;
 	volLayout.add_vertex_component(vertex_format_data::POSITION3, sizeof(float) * 3, 0);
 
-	bool rtShadowsActive = shadows_use_raytracing() && m_shadow->isInitialized() && Shadow_quality != ShadowQuality::Disabled;
+	bool rtShadowsActive = shadows_use_raytracing() && shadowsEnabled;
 
 	unsigned int lightShaderFlags = 0;
 	if (rtShadowsActive) {
@@ -716,6 +556,18 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 
 	vk::Pipeline lightPipeline = pipelineMgr->getPipeline(lightConfig, volLayout);
 	if (!lightPipeline) {
+		return;
+	}
+
+	// Draw only the faces of a light volume that point away from the camera. Without this, a light adds two times if the
+	// camera is outside its volume. The camera transform is a mirror, so these are the front faces for Vulkan. Render
+	// targets use a flipped projection, which reverses the winding.
+	lightConfig.cullEnabled = true;
+	lightConfig.frontFaceCW = gr_screen.rendering_to_texture != -1;
+	// Clamp the depth, so that a volume also lights geometry if its far faces are behind the far plane.
+	lightConfig.depthClampEnabled = getRendererInstance()->isDepthClampSupported();
+	vk::Pipeline volumePipeline = pipelineMgr->getPipeline(lightConfig, volLayout);
+	if (!volumePipeline) {
 		return;
 	}
 
@@ -806,7 +658,7 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 	}
 
 	// Helper lambda to allocate + write descriptor sets for a single light draw
-	auto bindLightDescriptors = [&](size_t li) {
+	auto bindLightDescriptors = [&](uint32_t li) {
 		DescriptorWriter writer;
 		writer.reset(m_ctx->device, fallbacks);
 
@@ -815,9 +667,9 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		if (!globalSet) return false;
 		writer.writeSet(DescriptorSetIndex::Global, globalSet);
 		writer.setBuffer(GlobalBinding::Lights, {m_deferredUBO,
-			lightDataOffset + (li * lightDataSize), sizeof(graphics::deferred_light_data)});
+			layout.lightOffset + (li * layout.lightSize), sizeof(graphics::deferred_light_data)});
 		writer.setBuffer(GlobalBinding::DeferredData, {m_deferredUBO,
-			regionBase, sizeof(graphics::deferred_global_data)});
+			layout.globalOffset, sizeof(graphics::deferred_global_data)});
 		writer.setImage(GlobalBinding::ShadowMap, shadowTexInfo);
 		writer.setImage(GlobalBinding::EnvMap, envTexInfo);
 		writer.setImage(GlobalBinding::IrradianceMap, irrTexInfo);
@@ -835,7 +687,7 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		if (!perDrawSet) return false;
 		writer.writeSet(DescriptorSetIndex::PerDraw, perDrawSet);
 		writer.setBuffer(PerDrawBinding::Matrices, {m_deferredUBO,
-			matrixDataOffset + (li * matrixDataSize), sizeof(graphics::matrix_uniforms)});
+			layout.matrixOffset + (li * layout.matrixSize), sizeof(graphics::matrix_uniforms)});
 		writer.flush();
 
 		const vk::DescriptorSet sets[] = {globalSet, materialSet, perDrawSet};
@@ -844,44 +696,35 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		return true;
 	};
 
-	cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, lightPipeline);
+	// The list has the full-frame lights (directional and ambient) first, then the spheres (point and cone), then the
+	// cylinders (tube). So the pipeline and the mesh change at most two times.
+	const LightVolumeMesh* boundMesh = nullptr;
+	vk::Pipeline boundPipeline;
+	for (uint32_t i = 0; i < layout.lightCount; ++i) {
+		const Light_Type type = list.lights[i].source.type;
+		const bool fullFrame = type == Light_Type::Directional || type == Light_Type::Ambient;
+		GR_DEBUG_SCOPE(fullFrame ? "Deferred apply single dir light" : "Deferred apply light volume");
 
-	// Draw full-frame lights (directional + ambient)
-	// Bind sphere VBO as dummy — shader ignores vertex data for these light types.
-	lightIdx = 0;
-	if (!full_frame_lights.empty()) {
-		cmd.bindVertexBuffers(0, m_sphereMesh.vbo, vk::DeviceSize(0));
-		for (size_t i = 0; i < full_frame_lights.size(); ++i) {
-			GR_DEBUG_SCOPE("Deferred apply single dir light");
-
-			if (bindLightDescriptors(lightIdx)) {
-				cmd.draw(3, 1, 0, 0);
-			}
-			++lightIdx;
+		const vk::Pipeline pipeline = fullFrame ? lightPipeline : volumePipeline;
+		if (pipeline != boundPipeline) {
+			cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
+			boundPipeline = pipeline;
 		}
-	}
-
-	// Draw sphere lights (point + cone)
-	if (!sphere_lights.empty()) {
-		cmd.bindVertexBuffers(0, m_sphereMesh.vbo, vk::DeviceSize(0));
-		cmd.bindIndexBuffer(m_sphereMesh.ibo, 0, vk::IndexType::eUint16);
-		for (size_t i = 0; i < sphere_lights.size(); ++i) {
-			if (bindLightDescriptors(lightIdx)) {
-				cmd.drawIndexed(m_sphereMesh.indexCount, 1, 0, 0, 0);
-			}
-			++lightIdx;
+		// The shader ignores the vertex data of a full-frame light, but Vulkan needs a vertex buffer
+		const LightVolumeMesh& mesh = type == Light_Type::Tube ? m_cylinderMesh : m_sphereMesh;
+		if (&mesh != boundMesh) {
+			cmd.bindVertexBuffers(0, mesh.vbo, vk::DeviceSize(0));
+			cmd.bindIndexBuffer(mesh.ibo, 0, vk::IndexType::eUint16);
+			boundMesh = &mesh;
 		}
-	}
 
-	// Draw cylinder lights (tube)
-	if (!cylinder_lights.empty()) {
-		cmd.bindVertexBuffers(0, m_cylinderMesh.vbo, vk::DeviceSize(0));
-		cmd.bindIndexBuffer(m_cylinderMesh.ibo, 0, vk::IndexType::eUint16);
-		for (size_t i = 0; i < cylinder_lights.size(); ++i) {
-			if (bindLightDescriptors(lightIdx)) {
-				cmd.drawIndexed(m_cylinderMesh.indexCount, 1, 0, 0, 0);
-			}
-			++lightIdx;
+		if (!bindLightDescriptors(i)) {
+			continue;
+		}
+		if (fullFrame) {
+			cmd.draw(3, 1, 0, 0);
+		} else {
+			cmd.drawIndexed(mesh.indexCount, 1, 0, 0, 0);
 		}
 	}
 

@@ -27,6 +27,7 @@
 #include "debugconsole/console.h"
 #include "executor/global_executors.h"
 #include "graphics/openxr.h"
+#include "graphics/path_tracing.h"
 #include "graphics/paths/PathRenderer.h"
 #include "graphics/post_processing.h"
 #include "graphics/software/FontManager.h"
@@ -2901,6 +2902,7 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, GraphicsAPI 
 		options_mgr->removeOption(HDRPeakOption);
 	}
 	shadows_remove_unsupported_options();
+	path_tracing_remove_unsupported_options();
 
 	if(Cmdline_enable_vr)
 		openxr_init();

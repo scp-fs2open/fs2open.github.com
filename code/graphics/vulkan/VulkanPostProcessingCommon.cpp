@@ -54,6 +54,43 @@ void PostProcessContext::destroyTarget(RenderTarget& rt) const
 	rt.height = 0;
 }
 
+bool PostProcessContext::resizeTarget(RenderTarget& rt, vk::Extent2D extent, vk::Format format,
+	vk::ImageUsageFlags usage) const
+{
+	if (rt.view && rt.width == extent.width && rt.height == extent.height) {
+		return true;
+	}
+	if (rt.view) {
+		getDeletionQueue()->queueImageView(rt.view);
+		getDeletionQueue()->queueImage(rt.image, rt.allocation);
+		rt = RenderTarget();
+	}
+	rt.format = format;
+	rt.width = extent.width;
+	rt.height = extent.height;
+	return createImage(extent.width, extent.height, format, usage, vk::ImageAspectFlagBits::eColor, rt.image, rt.view,
+		rt.allocation);
+}
+
+bool PostProcessContext::resizeStorageTarget(vk::CommandBuffer cmd, RenderTarget& rt, vk::Extent2D extent,
+	vk::Format format) const
+{
+	const vk::Image oldImage = rt.image;
+	if (!resizeTarget(rt, extent, format, vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eTransferSrc)) {
+		return false;
+	}
+	if (rt.image != oldImage) {
+		ImageBarrier2 barrier;
+		barrier.image = rt.image;
+		barrier.oldLayout = vk::ImageLayout::eUndefined;
+		barrier.newLayout = vk::ImageLayout::eGeneral;
+		barrier.dstStage = vk::PipelineStageFlagBits2::eComputeShader;
+		barrier.dstAccess = vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite;
+		cmdImageBarrier(cmd, barrier);
+	}
+	return true;
+}
+
 void PostProcessContext::generateMipmaps(vk::CommandBuffer cmd, vk::Image image,
                                            uint32_t width, uint32_t height, uint32_t mipLevels)
 {
@@ -389,6 +426,10 @@ static std::pair<vk::AccessFlags2, vk::PipelineStageFlags2> transferLayoutInfo(v
 		               : (vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite),
 		        leaving ? vk::PipelineStageFlagBits2::eLateFragmentTests
 		                : vk::PipelineStageFlagBits2::eEarlyFragmentTests};
+	case vk::ImageLayout::eGeneral: // storage image
+		return {leaving ? vk::AccessFlags2(vk::AccessFlagBits2::eShaderStorageWrite)
+		               : (vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite),
+		        vk::PipelineStageFlagBits2::eComputeShader};
 	case vk::ImageLayout::ePresentSrcKHR:
 		return {leaving ? vk::AccessFlags2{} : vk::AccessFlags2{}, vk::PipelineStageFlagBits2::eBottomOfPipe};
 	case vk::ImageLayout::eTransferSrcOptimal:

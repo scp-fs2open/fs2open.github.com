@@ -7,7 +7,9 @@
 #include "graphics/2d.h"
 #include "graphics/debug_sphere.h"
 #include "graphics/matrix.h"
+#include "graphics/openxr.h"
 #include "graphics/shadows.h"
+#include "graphics/path_tracing.h"
 #include "graphics/ssao.h"
 #include "lab/labv2_internal.h"
 #include "lighting/lighting_profiles.h"
@@ -718,6 +720,51 @@ void LabUi::build_ssao_controls(bool orthographic)
 	}
 }
 
+void LabUi::build_path_tracing_controls()
+{
+	if (!path_tracing_supported()) {
+		return;
+	}
+
+	path_tracing_settings settings = Path_tracing_settings;
+	bool changed = false;
+	static const char* mode_names[] = {"Off", "Reference path tracer", "Traced direct light", "Global illumination"};
+	with_Combo("Path Tracing", mode_names[static_cast<int>(settings.mode)]) {
+		for (int i = 0; i < IM_ARRAYSIZE(mode_names); ++i) {
+			const auto mode = static_cast<PathTracingMode>(i);
+			// VR has no reference mode. See path_tracing_active().
+			if (mode == PathTracingMode::Reference && openxr_enabled()) {
+				continue;
+			}
+			if (Selectable(mode_names[i], mode == settings.mode)) {
+				settings.mode = mode;
+				changed = true;
+			}
+		}
+	}
+	const bool global = settings.mode == PathTracingMode::GlobalIllumination;
+	if (settings.mode == PathTracingMode::DirectLight || global) {
+		changed |= SliderInt("Paths per Pixel", &settings.light_rays, 1, PATH_TRACING_MAX_LIGHT_RAYS);
+		changed |= Checkbox("Denoiser", &settings.denoise);
+	}
+	if (global) {
+		changed |= SliderInt("Bounces", &settings.gi_bounces, 1, PATH_TRACING_MAX_GI_BOUNCES);
+	} else if (settings.mode == PathTracingMode::Reference) {
+		Text("Samples: %d", Path_tracing_sample_count);
+		TextUnformatted("The image becomes better while the scene, the subsystems and the camera do not move.");
+		changed |= SliderInt("Path Tracer Samples per Frame", &settings.samples, 1, 16);
+		changed |= SliderInt("Path Tracer Bounces", &settings.bounces, 0, 16);
+	}
+	if (settings.mode == PathTracingMode::Reference || global) {
+		changed |= SliderFloat("Path Tracer Ambient Light", &settings.ambient, 0.0f, 2.0f);
+		changed |= Checkbox("Path Tracer Environment Light", &settings.environment);
+		changed |= Checkbox("Path Tracer Glow Map Light", &settings.glow_maps);
+	}
+	if (changed) {
+		LabRenderer::setPathTracingSettings(settings);
+	}
+}
+
 namespace ltp = lighting_profiles;
 using namespace ltp;
 
@@ -825,6 +872,8 @@ void LabUi::show_render_options()
 			build_shadow_penumbra_sliders();
 
 			build_ssao_controls(use_orthographic_projection);
+
+			build_path_tracing_controls();
 
 			build_tone_mapper_combobox();
 

@@ -440,7 +440,7 @@
        <item>
         <widget class="QGroupBox" name="shadowsAAGroup">
          <property name="title">
-          <string>Shadows &amp;&amp; Anti-Aliasing</string>
+          <string>Shadows, Path Tracing &amp;&amp; Anti-Aliasing</string>
          </property>
          <layout class="QFormLayout" name="shadowsAALayout">
           <item row="0" column="0">
@@ -492,6 +492,20 @@
            <widget class="QComboBox" name="aaModeCombo">
             <property name="toolTip">
              <string>Post-process anti-aliasing mode used in the viewport. Requires post-processing to be enabled.</string>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="0">
+           <widget class="QLabel" name="pathTracingLabel">
+            <property name="text">
+             <string>Path tracing:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="1">
+           <widget class="QComboBox" name="pathTracingCombo">
+            <property name="toolTip">
+             <string>Traces the light of the viewport with hardware raytracing. This needs Vulkan and a fast graphics card, or the control is greyed out. Requires post-processing, Show Ship Models and Lighting from Suns to be enabled. After each change, the image becomes clear in approximately 100 frames. Applies immediately.</string>
             </property>
            </widget>
           </item>

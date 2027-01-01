@@ -66,6 +66,22 @@ the viewport is released. Nothing in qtFRED creates a second target today.
 
 `fred2/` (the Windows MFC editor) is out of scope and stays OpenGL-only.
 
+Path tracing
+------------
+Preferences > Graphics > Path tracing sets the path tracing mode of the viewport. It uses the same renderer as the
+`Graphics.PathTracing` option of the game, and the game does not use the value that qtFRED saves. The mode has an effect
+only if all of these conditions are true:
+
+- qtFRED uses Vulkan, and the graphics card can do hardware ray tracing.
+- View > Enable Post Processing is on.
+- The viewport shows ship models and the light of the suns.
+
+Path tracing needs a deferred pass, which qtFRED does not use in other modes. `FredRenderer::render_deferred_models()`
+draws the polygons of the ships and props in this pass. The grid, the outlines and all other lines come after it.
+
+The denoiser needs many frames to make a clear image, but qtFRED draws only after a change. Thus after each change the
+viewport draws approximately 100 more frames and then stops.
+
 Known issues
 ------------
 

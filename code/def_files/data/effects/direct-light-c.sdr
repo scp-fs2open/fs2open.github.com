@@ -1,0 +1,189 @@
+#include "direct-light.sdr"
+
+// For the denoiser: the light estimate, and the ratio of the light to it. The alpha of the specular ratio is the distance of
+// the first bounce.
+layout(set = 1, binding = 11, rgba16f) uniform writeonly image2D noisyDiffuse;
+layout(set = 1, binding = 12, rgba16f) uniform writeonly image2D noisySpecular;
+layout(set = 1, binding = 13, rgba16f) uniform writeonly image2D diffuseEstimate;
+layout(set = 1, binding = 14, rgba16f) uniform writeonly image2D specularEstimate;
+
+// The first pass of the traced light. It traces the light that comes directly from the lights. light-bounce-c.sdr adds the
+// other light. The traced light replaces the raster lights. The raster image gives the surfaces. Without bounces, the
+// composite image already contains the ambient light and the environment light. With bounces, the composite image
+// contains only the emissive light, and the paths find the other light.
+
+// The random numbers for the light of the first surface. The numbers below these are for the path.
+#define CHOICE_DIMENSION 0x10000u
+#define LIGHT_POINT_DIMENSION 0x20000u
+
+// The light that gets the shadow ray of the first surface
+struct LightChoice {
+	uint light;
+	float scale; // 1 / the probability of the light, or 0 if no light reaches the surface
+};
+
+// The same number for the selection and for the shadow ray, so that both use the same point of the light
+vec2 lightPointRandom(uvec2 seed, uint light)
+{
+	return ptRandom(uvec3(seed, LIGHT_POINT_DIMENSION + light)).xy;
+}
+
+// The light of one random point of a light, without a shadow
+float sampleLight(RtSurface surface, PtBrdf brdf, mat3 basis, uint light, uvec2 seed, out vec3 direction,
+	out vec3 diffuse, out vec3 specular)
+{
+	PtLightSample lightSample = ptSampleLight(rtLights[light], surface.position, lightPointRandom(seed, light));
+	diffuse = vec3(0.0);
+	specular = vec3(0.0);
+	if (lightSample.intensity <= 0.0 || dot(lightSample.direction, surface.geometricNormal) <= 0.0) {
+		return 0.0;
+	}
+	direction = lightSample.direction;
+	ptEvalPathBrdfParts(brdf, direction * basis, diffuse, specular);
+	vec3 color = rtLights[light].color * lightSample.intensity;
+	diffuse *= color;
+	specular *= color;
+	return lightSample.distance;
+}
+
+// Makes the estimate for the denoiser, and selects the light for the shadow ray. One loop does both, because the time
+// for the loop is most of the time in a scene with many lights.
+//
+// The estimate is the light from the center of all lights without shadows, and a constant light for the bounces. This has
+// no noise, and it has all detail of the surface.
+//
+// The probability of a light is in proportion to its brightness without a shadow. Usually, this is the brightness from
+// the center of the light. Thus, only the shadows, the colors and the light size cause noise.
+void estimateLight(RtSurface surface, PtBrdf brdf, mat3 basis, LightList list, uvec2 seed, out vec3 diffuse,
+	out vec3 specular, out LightChoice choice)
+{
+	constantLight(surface, diffuse, specular);
+	choice = LightChoice(0u, 0.0);
+	float weightSum = 0.0;
+	float chosenWeight = 1.0;
+	float random = 0.0;
+	float sharpness = 0.5 * sqrt(brdf.a2);
+	for (uint n = 0u; n < directionalCount + list.count; ++n) {
+		// Each choice uses some bits of the random number, so get a new number before no bits remain
+		if (n % 32u == 0u) {
+			random = ptRandom(uvec3(seed, CHOICE_DIMENSION + n)).x;
+		}
+		uint i = getLight(list, n);
+		CenterLight center;
+		if (!centerLight(surface, brdf, basis, i, center)) {
+			continue;
+		}
+		diffuse += center.diffuse;
+		specular += center.specular;
+
+		float weight = luminance(center.diffuse + center.specular);
+		// The center can be dark where a different point of the light is bright: at the horizon, and in a reflection that
+		// is smaller than the light. Then use the point that the shadow ray would use.
+		float size = rtLights[i].sourceRadius * center.inverseDistance;
+		if (rtLights[i].type == LT_TUBE || size > sharpness ||
+			min(center.cosine, center.geometricCosine) < 2.0 * size) {
+			vec3 direction;
+			vec3 lightDiffuse;
+			vec3 lightSpecular;
+			sampleLight(surface, brdf, basis, i, seed, direction, lightDiffuse, lightSpecular);
+			weight = luminance(lightDiffuse + lightSpecular);
+		}
+		if (weight <= 0.0) {
+			continue;
+		}
+		weightSum += weight;
+		// The rest of the random number is a new random number
+		float probability = weight / weightSum;
+		if (random < probability) {
+			choice.light = i;
+			chosenWeight = weight;
+			random /= probability;
+		} else {
+			random = (random - probability) / (1.0 - probability);
+		}
+		// A rounding error must not give 1, because a light with the probability 1 would then not be selected
+		random = min(random, 0.999999);
+	}
+	choice.scale = weightSum / chosenWeight;
+	diffuse = min(diffuse, vec3(65000.0));
+	specular = min(specular, vec3(65000.0));
+}
+
+void chosenLight(RtSurface surface, PtBrdf brdf, mat3 basis, LightChoice choice, uvec2 seed, out vec3 diffuse,
+	out vec3 specular)
+{
+	diffuse = vec3(0.0);
+	specular = vec3(0.0);
+	if (choice.scale <= 0.0) {
+		return;
+	}
+	vec3 direction;
+	float distance = sampleLight(surface, brdf, basis, choice.light, seed, direction, diffuse, specular);
+	if (distance > 0.0) {
+		float scale = choice.scale * traceShadow(surface, direction, distance);
+		diffuse *= scale;
+		specular *= scale;
+	}
+}
+
+void main()
+{
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, ivec2(outputSize)))) {
+		return;
+	}
+
+	vec4 color = texelFetch(rasterComposite, pixel, 0);
+	vec3 direction;
+	RtSurface surface;
+	if (cameraRay(pixel, direction) && fetchSurface(pixel, direction, surface)) {
+		bool accumulate = test != TEST_NONE;
+		LightList list = findLights(surface.position);
+		vec4 sum = accumulate && firstSample != 0u ? imageLoad(accumulation, pixel) : vec4(0.0);
+		vec3 diffuseSum = vec3(0.0);
+		vec3 specularSum = vec3(0.0);
+		uint pixelSeed = getPixelSeed(pixel);
+
+		PtMaterial material = getMaterial(surface);
+		mat3 basis = ptBasis(material.normal);
+		PtBrdf brdf = ptGetBrdf(material, ptLocalView(-direction * basis));
+		// The estimate does not depend on the random numbers, so it is the same for each sample
+		vec3 diffuse;
+		vec3 specular;
+		LightChoice choice;
+		estimateLight(surface, brdf, basis, list, uvec2(pixelSeed, firstSample), diffuse, specular, choice);
+		if (denoise != 0u) {
+			// light-change-c.sdr writes the alpha
+			imageStore(diffuseEstimate, pixel, vec4(diffuse, 0.0));
+			imageStore(specularEstimate, pixel, vec4(specular, 0.0));
+		}
+
+		// light-bounce-c.sdr does the test with all lights
+		for (uint i = 0u; i < sampleCount && test != TEST_ALL_LIGHTS; ++i) {
+			uint index = firstSample + i;
+			uvec2 seed = uvec2(pixelSeed, index);
+			if (i > 0u) {
+				estimateLight(surface, brdf, basis, list, seed, diffuse, specular, choice);
+			}
+			vec3 lightDiffuse;
+			vec3 lightSpecular;
+			chosenLight(surface, brdf, basis, choice, seed, lightDiffuse, lightSpecular);
+			addSample(index, lightDiffuse, lightSpecular, diffuseSum, specularSum, sum);
+		}
+		if (denoise != 0u) {
+			float scale = 1.0 / float(sampleCount);
+			imageStore(noisyDiffuse, pixel, vec4(min(diffuseSum * scale / diffuse, vec3(65000.0)), 0.0));
+			imageStore(noisySpecular, pixel, vec4(min(specularSum * scale / specular, vec3(65000.0)), 0.0));
+		} else if (accumulate) {
+			imageStore(accumulation, pixel, sum);
+			if (bouncePass == 0u) {
+				float samples = float(max(firstSample + sampleCount, 1u));
+				countLight(sum, samples);
+				color.rgb = sum.rgb / samples;
+			}
+		} else {
+			color.rgb += sum.rgb / float(sampleCount);
+		}
+	}
+	imageStore(outputImage, pixel, vec4(min(color.rgb, vec3(65000.0)), color.a));
+}

@@ -115,6 +115,7 @@ void VulkanShaderManager::forgetShaderType(shader_type type)
 		VulkanShaderModule& shader = m_shaders[it->second];
 		shader.vertexModule.reset();
 		shader.fragmentModule.reset();
+		shader.computeModule.reset();
 		shader.valid = false;
 		m_freeSlots.push_back(it->second);
 		it = m_shaderMap.erase(it);
@@ -138,40 +139,12 @@ void VulkanShaderManager::recompileAllShaders(const std::function<void(size_t, s
 			// Release old modules
 			shader.vertexModule.reset();
 			shader.fragmentModule.reset();
+			shader.computeModule.reset();
 			shader.valid = false;
 
 			const ShaderTypeInfo* typeInfo = shader_get_type_info(type);
 			if (typeInfo) {
-				bool requiresRaytracing = shader_variant_requires_raytracing(type, flags);
-
-				SCP_string vertFile = typeInfo->vert;
-				auto vertSpirv = m_compiler->compile(vertFile, vk::ShaderStageFlagBits::eVertex, type, flags, requiresRaytracing);
-				if (!vertSpirv.empty()) {
-					vk::ShaderModuleCreateInfo createInfo;
-					createInfo.codeSize = vertSpirv.size() * sizeof(uint32_t);
-					createInfo.pCode = vertSpirv.data();
-					try {
-						shader.vertexModule = m_device.createShaderModuleUnique(createInfo);
-					} catch (const vk::SystemError& e) {
-						nprintf(("vulkan", "VulkanShaderManager: Failed to create vertex module: %s\n", e.what()));
-					}
-				}
-				shader.vertexInputMask = vertex_input_mask(typeInfo);
-
-				SCP_string fragFile = typeInfo->frag;
-				auto fragSpirv = m_compiler->compile(fragFile, vk::ShaderStageFlagBits::eFragment, type, flags, requiresRaytracing);
-				if (!fragSpirv.empty()) {
-					vk::ShaderModuleCreateInfo createInfo;
-					createInfo.codeSize = fragSpirv.size() * sizeof(uint32_t);
-					createInfo.pCode = fragSpirv.data();
-					try {
-						shader.fragmentModule = m_device.createShaderModuleUnique(createInfo);
-					} catch (const vk::SystemError& e) {
-						nprintf(("vulkan", "VulkanShaderManager: Failed to create fragment module: %s\n", e.what()));
-					}
-				}
-
-				shader.valid = shader.vertexModule && shader.fragmentModule;
+				buildModules(shader, *typeInfo);
 				// the inactive anti-aliasing family cannot compile under the current mode, so build it again on next use
 				if (!shader.valid) {
 					m_shaderMap.erase(shader_key_t(static_cast<int>(type), flags));
@@ -212,6 +185,41 @@ const VulkanShaderModule* VulkanShaderManager::getShaderByType(shader_type type)
 	return nullptr;
 }
 
+vk::UniqueShaderModule VulkanShaderManager::buildModule(const char* filename, vk::ShaderStageFlagBits stage,
+	shader_type type, unsigned int flags)
+{
+	const auto spirv =
+		m_compiler->compile(filename, stage, type, flags, shader_variant_requires_raytracing(type, flags));
+	if (spirv.empty()) {
+		return {};
+	}
+
+	vk::ShaderModuleCreateInfo createInfo;
+	createInfo.codeSize = spirv.size() * sizeof(uint32_t);
+	createInfo.pCode = spirv.data();
+	try {
+		return m_device.createShaderModuleUnique(createInfo);
+	} catch (const vk::SystemError& e) {
+		nprintf(("vulkan", "VulkanShaderManager: Failed to create the module for %s: %s\n", filename, e.what()));
+		return {};
+	}
+}
+
+void VulkanShaderManager::buildModules(VulkanShaderModule& shader, const ShaderTypeInfo& typeInfo)
+{
+	if (typeInfo.comp != nullptr) {
+		shader.computeModule =
+			buildModule(typeInfo.comp, vk::ShaderStageFlagBits::eCompute, shader.type, shader.flags);
+		shader.valid = static_cast<bool>(shader.computeModule);
+		return;
+	}
+
+	shader.vertexModule = buildModule(typeInfo.vert, vk::ShaderStageFlagBits::eVertex, shader.type, shader.flags);
+	shader.vertexInputMask = vertex_input_mask(&typeInfo);
+	shader.fragmentModule = buildModule(typeInfo.frag, vk::ShaderStageFlagBits::eFragment, shader.type, shader.flags);
+	shader.valid = shader.vertexModule && shader.fragmentModule;
+}
+
 int VulkanShaderManager::loadShader(shader_type type, unsigned int flags)
 {
 	const ShaderTypeInfo* typeInfo = shader_get_type_info(type);
@@ -232,41 +240,7 @@ int VulkanShaderManager::loadShader(shader_type type, unsigned int flags)
 		shader.description += ")";
 	}
 
-	bool requiresRaytracing = shader_variant_requires_raytracing(type, flags);
-
-	// Compile vertex shader
-	SCP_string vertFile = typeInfo->vert;
-	auto vertSpirv = m_compiler->compile(vertFile, vk::ShaderStageFlagBits::eVertex, type, flags, requiresRaytracing);
-	if (!vertSpirv.empty()) {
-		vk::ShaderModuleCreateInfo createInfo;
-		createInfo.codeSize = vertSpirv.size() * sizeof(uint32_t);
-		createInfo.pCode = vertSpirv.data();
-		try {
-			shader.vertexModule = m_device.createShaderModuleUnique(createInfo);
-		} catch (const vk::SystemError& e) {
-			nprintf(("vulkan", "VulkanShaderManager: Failed to create vertex module for %s: %s\n",
-				vertFile.c_str(), e.what()));
-		}
-	}
-	shader.vertexInputMask = vertex_input_mask(typeInfo);
-
-	// Compile fragment shader
-	SCP_string fragFile = typeInfo->frag;
-	auto fragSpirv = m_compiler->compile(fragFile, vk::ShaderStageFlagBits::eFragment, type, flags, requiresRaytracing);
-	if (!fragSpirv.empty()) {
-		vk::ShaderModuleCreateInfo createInfo;
-		createInfo.codeSize = fragSpirv.size() * sizeof(uint32_t);
-		createInfo.pCode = fragSpirv.data();
-		try {
-			shader.fragmentModule = m_device.createShaderModuleUnique(createInfo);
-		} catch (const vk::SystemError& e) {
-			nprintf(("vulkan", "VulkanShaderManager: Failed to create fragment module for %s: %s\n",
-				fragFile.c_str(), e.what()));
-		}
-	}
-
-	// Check if essential modules loaded
-	shader.valid = shader.vertexModule && shader.fragmentModule;
+	buildModules(shader, *typeInfo);
 
 	if (!shader.valid) {
 		nprintf(("vulkan", "VulkanShaderManager: Failed to load shader type %d (flags=0x%x)\n",

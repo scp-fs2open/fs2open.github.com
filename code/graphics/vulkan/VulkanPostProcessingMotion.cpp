@@ -5,6 +5,7 @@
 #include "VulkanRenderer.h"
 #include "VulkanTexture.h"
 #include "graphics/matrix.h"
+#include "graphics/path_tracing.h"
 
 namespace graphics::vulkan {
 
@@ -27,7 +28,8 @@ bool VulkanMotionVectors::wanted()
 	if (!getRendererInstance()->supportsIndependentBlend()) {
 		return false;
 	}
-	return Gr_fsr_mode != FsrMode::Off && gr_is_capable(gr_capability::CAPABILITY_FSR);
+	return path_tracing_denoiser_active() ||
+		(Gr_fsr_mode != FsrMode::Off && gr_is_capable(gr_capability::CAPABILITY_FSR));
 }
 
 void VulkanMotionVectors::init(PostProcessContext& ctx)

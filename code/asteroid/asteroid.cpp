@@ -1473,6 +1473,17 @@ int asteroid_check_collision(object *pasteroid, object *other_obj, vec3d *hitpos
 	}
 }
 
+void asteroid_set_render_params(model_render_params* render_info, const object* objp)
+{
+	const asteroid& asp = Asteroids[objp->instance];
+
+	render_info->set_object_number(OBJ_INDEX(objp));
+	render_info->set_flags(MR_IS_ASTEROID);
+	model_render_add_object_flags(render_info, asp.render_flags);
+	if (asp.model_instance_num >= 0)
+		render_info->set_replacement_textures(model_get_instance(asp.model_instance_num)->texture_replace);
+}
+
 void asteroid_render(object * obj, model_draw_list *scene)
 {
 	if (Asteroids_enabled) {
@@ -1488,56 +1499,7 @@ void asteroid_render(object * obj, model_draw_list *scene)
 
 		model_render_params render_info;
 
-		uint64_t render_flags = MR_IS_ASTEROID;
-
-		if (asp->render_flags[Object::Raw_Pof_Flags::Render_without_light])
-			render_flags |= MR_NO_LIGHTING;
-
-		if (asp->render_flags[Object::Raw_Pof_Flags::Glowmaps_disabled]) {
-			render_flags |= MR_NO_GLOWMAPS;
-		}
-
-		if (asp->render_flags[Object::Raw_Pof_Flags::Draw_as_wireframe]) {
-			render_flags |= MR_SHOW_OUTLINE_HTL | MR_NO_POLYS | MR_NO_TEXTURING;
-			render_info.set_color(Wireframe_color);
-		}
-
-		if (asp->render_flags[Object::Raw_Pof_Flags::Render_full_detail]) {
-			render_flags |= MR_FULL_DETAIL;
-		}
-
-		uint debug_flags = render_info.get_debug_flags();
-
-		if (asp->render_flags[Object::Raw_Pof_Flags::Render_without_diffuse]) {
-			debug_flags |= MR_DEBUG_NO_DIFFUSE;
-		}
-
-		if (asp->render_flags[Object::Raw_Pof_Flags::Render_without_glowmap]) {
-			debug_flags |= MR_DEBUG_NO_GLOW;
-		}
-
-		if (asp->render_flags[Object::Raw_Pof_Flags::Render_without_normalmap]) {
-			debug_flags |= MR_DEBUG_NO_NORMAL;
-		}
-
-		if (asp->render_flags[Object::Raw_Pof_Flags::Render_without_ambientmap]) {
-			debug_flags |= MR_DEBUG_NO_AMBIENT;
-		}
-
-		if (asp->render_flags[Object::Raw_Pof_Flags::Render_without_specmap]) {
-			debug_flags |= MR_DEBUG_NO_SPEC;
-		}
-
-		if (asp->render_flags[Object::Raw_Pof_Flags::Render_without_reflectmap]) {
-			debug_flags |= MR_DEBUG_NO_REFLECT;
-		}
-
-		render_info.set_object_number( OBJ_INDEX(obj) );
-
-		render_info.set_flags(render_flags);
-		render_info.set_debug_flags(debug_flags);
-		if (asp->model_instance_num >= 0)
-			render_info.set_replacement_textures(model_get_instance(asp->model_instance_num)->texture_replace);
+		asteroid_set_render_params(&render_info, obj);
 
 		model_render_queue(&render_info, scene, Asteroid_info[asp->asteroid_type].subtypes[asp->asteroid_subtype].model_number, &obj->orient, &obj->pos);	//	Replace MR_NORMAL with 0x07 for big yellow blobs
 	}

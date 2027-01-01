@@ -1,6 +1,7 @@
 #pragma once
 
 #include <graphics/2d.h>
+#include <graphics/path_tracing.h>
 #include <graphics/shadows.h>
 
 namespace fso::fred {
@@ -97,12 +98,22 @@ struct GraphicsSettings {
 	bool shadowContactHardening = true;
 	AntiAliasMode aaMode = AntiAliasMode::None;
 
+	/**
+	 * @brief The path tracing mode of the viewport. A live-apply setting.
+	 *
+	 * It has an effect only on Vulkan with hardware ray tracing, with post-processing, and while the
+	 * viewport shows lit ship models. See FredRenderer::render_frame(). PathTracingMode::Reference is a
+	 * tool for checks, so load() does not accept it.
+	 */
+	PathTracingMode pathTracing = PathTracingMode::Off;
+
 	// Like the sentinels above: false until the user selects a value in the dialog, or a saved value is
-	// loaded. Without a choice, shadowQuality and aaMode only show the values of the engine
-	// (-enable_shadows, -aa, or the $Shadow Quality Default: of a mod), and save() does not write them.
+	// loaded. Without a choice, shadowQuality, aaMode and pathTracing only show the values of the
+	// engine (-enable_shadows, -aa, -gr_path_trace_gi, or the $Shadow Quality Default: of a mod), and save() does not write them.
 	// Then the command line and each mod keep their values.
 	bool shadowQualityChosen = false;
 	bool aaModeChosen = false;
+	bool pathTracingChosen = false;
 
 	//! The range of the Gamma spin box in the Preferences dialog
 	static constexpr float MIN_GAMMA = 0.1f;

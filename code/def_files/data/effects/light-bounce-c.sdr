@@ -1,0 +1,208 @@
+#include "direct-light.sdr"
+
+// Traces the light that comes from other surfaces and from the environment, and adds it to the result of
+// direct-light-c.sdr. In one shader, the code for the bounces makes the light loop of the first surface much slower.
+layout(set = 1, binding = 11, rgba16f) uniform image2D noisyDiffuse;
+layout(set = 1, binding = 12, rgba16f) uniform image2D noisySpecular;
+layout(set = 1, binding = 13, rgba16f) uniform readonly image2D diffuseEstimate;
+layout(set = 1, binding = 14, rgba16f) uniform readonly image2D specularEstimate;
+
+// The local lights that a bounce can use
+#define MAX_BOUNCE_LIGHTS 16u
+
+struct Reservoir {
+	vec3 diffuse; // The light without a shadow
+	vec3 specular;
+	vec3 direction;
+	float distance;
+	float weight;
+	float weightSum;
+};
+
+// The light that a surface reflects to the viewer
+struct Reflected {
+	vec3 diffuse;
+	vec3 specular;
+	float hitDistance; // of the first bounce
+};
+
+// Selects one light for each ray. The probability of a light is in proportion to its brightness without a shadow, so
+// only the shadows, the colors and the light size cause noise.
+//
+// maxLocalLights limits the time in a scene with many lights. If there are more local lights, this function uses a random
+// part of them, and increases their weight. The mean result is the same.
+void directLight(RtSurface surface, LightList list, PtMaterial material, mat3 basis, vec3 localView,
+	uint maxLocalLights, uvec2 seed, inout uint dimension, out vec3 diffuse, out vec3 specular)
+{
+	diffuse = vec3(0.0);
+	specular = vec3(0.0);
+	PtBrdf brdf = ptGetBrdf(material, localView);
+	Reservoir selected;
+	selected.weightSum = 0.0;
+	uint localLights = list.count;
+	uint localSamples = min(localLights, maxLocalLights);
+	float interval = float(localLights) / float(max(localSamples, 1u));
+	for (uint n = 0u; n < directionalCount + localSamples; ++n) {
+		vec3 random = ptRandom(uvec3(seed, dimension++));
+		uint position = n;
+		float lightScale = 1.0;
+		if (localSamples < localLights && n >= directionalCount) {
+			// One light from each interval of the list
+			float offset = (float(n - directionalCount) + ptRandom(uvec3(seed, dimension++)).x) * interval;
+			position = directionalCount + min(uint(offset), localLights - 1u);
+			lightScale = interval;
+		}
+		uint i = getLight(list, position);
+		PtLightSample lightSample = ptSampleLight(rtLights[i], surface.position, random.xy);
+		if (lightSample.intensity <= 0.0 || dot(lightSample.direction, surface.geometricNormal) <= 0.0) {
+			continue;
+		}
+		vec3 lightDiffuse;
+		vec3 lightSpecular;
+		ptEvalPathBrdfParts(brdf, lightSample.direction * basis, lightDiffuse, lightSpecular);
+		vec3 color = rtLights[i].color * lightSample.intensity * lightScale;
+		float weight = luminance((lightDiffuse + lightSpecular) * color);
+		if (weight <= 0.0) {
+			continue;
+		}
+		if (test == TEST_ALL_LIGHTS) {
+			vec3 visible = color * traceShadow(surface, lightSample.direction, lightSample.distance);
+			diffuse += lightDiffuse * visible;
+			specular += lightSpecular * visible;
+			continue;
+		}
+		selected.weightSum += weight;
+		if (random.z * selected.weightSum < weight) {
+			selected.diffuse = lightDiffuse * color;
+			selected.specular = lightSpecular * color;
+			selected.direction = lightSample.direction;
+			selected.distance = lightSample.distance;
+			selected.weight = weight;
+		}
+	}
+	if (selected.weightSum > 0.0) {
+		float scale = (selected.weightSum / selected.weight) *
+			traceShadow(surface, selected.direction, selected.distance);
+		diffuse = selected.diffuse * scale;
+		specular = selected.specular * scale;
+	}
+}
+
+// Traces one path from the surface of the G-buffer. The bounces are those of tracePath() in path-tracing-c.sdr.
+Reflected traceBounces(RtSurface surface, vec3 direction, uvec2 seed)
+{
+	Reflected result = Reflected(vec3(0.0), vec3(0.0), 0.0);
+	uint dimension = 0u;
+	PtMaterial material = getMaterial(surface);
+	mat3 basis = ptBasis(material.normal);
+	vec3 localView = ptLocalView(-direction * basis);
+	if (test == TEST_ALL_LIGHTS) {
+		directLight(surface, findLights(surface.position), material, basis, localView, lightCount, seed, dimension,
+			result.diffuse, result.specular);
+	}
+
+	// The parts of the light from the first bounce that the surface reflects to the viewer
+	vec3 firstDiffuse = vec3(0.0);
+	vec3 firstSpecular = vec3(0.0);
+	vec3 throughput = vec3(1.0); // from the first bounce to the current surface
+	for (uint bounce = 0u; bounce < maxBounces; ++bounce) {
+		vec3 random = ptRandom(uvec3(seed, dimension++));
+		float a2 = ptAlphaSquared(material.roughness);
+		vec3 localDirection = ptSampleBrdf(material, localView, random, a2);
+		float pdf = ptBrdfPdf(material, localView, localDirection, a2);
+		direction = basis * localDirection;
+		// A normal map can send a path below the triangle
+		if (pdf <= 0.0 || dot(direction, surface.geometricNormal) <= 0.0) {
+			break;
+		}
+		vec3 diffuse;
+		vec3 specular;
+		ptEvalPathBrdfParts(material, localView, localDirection, diffuse, specular);
+		diffuse /= pdf;
+		specular /= pdf;
+		if (bounce == 0u) {
+			firstDiffuse = diffuse;
+			firstSpecular = specular;
+		}
+
+		RtHit hit;
+		float coneAngle = max(pixelAngle, 0.1 * material.roughness);
+		vec3 origin = surface.position + surface.geometricNormal * surface.positionError;
+		if (!rtTraceClosest(sceneTlas, cullMask, origin, direction, 0.0, 1e6, coneAngle, hit)) {
+			// The raster ambient light has no reflections, so a mirror does not show this light
+			vec3 environment = environmentLight(direction);
+			if (bounce == 0u) {
+				result.hitDistance = 1e4;
+				result.diffuse += diffuse * (environment + ambientLight.rgb);
+				result.specular += specular * environment;
+			} else {
+				vec3 light = throughput * ((diffuse + specular) * environment + diffuse * ambientLight.rgb);
+				result.diffuse += firstDiffuse * light;
+				result.specular += firstSpecular * light;
+			}
+			break;
+		}
+		if (bounce == 0u) {
+			result.hitDistance = hit.t;
+		} else {
+			throughput *= diffuse + specular;
+		}
+
+		surface = rtGetSurface(hit, direction, coneAngle);
+		material = getMaterial(surface);
+		basis = ptBasis(material.normal);
+		localView = ptLocalView(-direction * basis);
+		directLight(surface, findLights(surface.position), material, basis, localView,
+			test == TEST_ALL_LIGHTS ? lightCount : MAX_BOUNCE_LIGHTS, seed, dimension, diffuse, specular);
+		vec3 light = throughput * (diffuse + specular + (useGlowMaps != 0u ? surface.emissive : vec3(0.0)));
+		result.diffuse += firstDiffuse * light;
+		result.specular += firstSpecular * light;
+	}
+	return result;
+}
+
+void main()
+{
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	vec3 direction;
+	RtSurface surface;
+	if (any(greaterThanEqual(pixel, ivec2(outputSize))) || !cameraRay(pixel, direction) ||
+			!fetchSurface(pixel, direction, surface)) {
+		return;
+	}
+
+	bool accumulate = test != TEST_NONE;
+	vec4 sum = accumulate ? imageLoad(accumulation, pixel) : vec4(0.0);
+	vec3 diffuseSum = vec3(0.0);
+	vec3 specularSum = vec3(0.0);
+	float distanceSum = 0.0;
+	uint pixelSeed = getPixelSeed(pixel);
+	for (uint i = 0u; i < sampleCount; ++i) {
+		uint index = firstSample + i;
+		Reflected reflected = traceBounces(surface, direction, uvec2(pixelSeed, index));
+		if (addSample(index, reflected.diffuse, reflected.specular, diffuseSum, specularSum, sum)) {
+			distanceSum += reflected.hitDistance;
+		}
+	}
+
+	if (denoise != 0u) {
+		float scale = 1.0 / float(sampleCount);
+		vec3 diffuse = imageLoad(noisyDiffuse, pixel).rgb +
+			diffuseSum * scale / imageLoad(diffuseEstimate, pixel).rgb;
+		vec3 specular = imageLoad(noisySpecular, pixel).rgb +
+			specularSum * scale / imageLoad(specularEstimate, pixel).rgb;
+		imageStore(noisyDiffuse, pixel, vec4(min(diffuse, vec3(65000.0)), 0.0));
+		imageStore(noisySpecular, pixel, vec4(min(specular, vec3(65000.0)), distanceSum * scale));
+		return;
+	}
+	vec4 color = imageLoad(outputImage, pixel);
+	if (accumulate) {
+		imageStore(accumulation, pixel, sum);
+		float samples = float(max(firstSample + sampleCount, 1u));
+		countLight(sum, samples);
+		color.rgb = sum.rgb / samples;
+	} else {
+		color.rgb += sum.rgb / float(sampleCount);
+	}
+	imageStore(outputImage, pixel, vec4(min(color.rgb, vec3(65000.0)), color.a));
+}

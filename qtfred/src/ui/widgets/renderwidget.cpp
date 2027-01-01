@@ -117,6 +117,7 @@ void RenderWindow::setEditor(Editor* editor, FredRenderer* renderer) {
 
 	// When the editor want to update the main window we have to do that.
 	connect(_renderer, &FredRenderer::scheduleUpdate, this, &QWindow::requestUpdate);
+	connect(_renderer, &FredRenderer::continueUpdate, this, &QWindow::requestUpdate);
 }
 RenderWidget::RenderWidget(QWidget* parent) : QWidget(parent) {
 	setFocusPolicy(Qt::StrongFocus);

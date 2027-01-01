@@ -17,6 +17,7 @@
 #include "globalincs/version.h"
 #include "graphics/2d.h"
 #include "graphics/openxr.h"
+#include "graphics/path_tracing.h"
 #include "graphics/shadows.h"
 #include "hud/hudconfig.h"
 #include "io/joy.h"
@@ -536,6 +537,15 @@ cmdline_parm show_video_info("-show_video_info", NULL, AT_NONE); //Cmdline_show_
 cmdline_parm frame_profile_arg("-profile_frame_time", NULL, AT_NONE); //Cmdline_frame_profile
 cmdline_parm debug_window_arg("-debug_window", NULL, AT_NONE);	// Cmdline_debug_window
 cmdline_parm graphics_debug_output_arg("-gr_debug", nullptr, AT_NONE); // Cmdline_graphics_debug_output
+cmdline_parm gr_bindless_debug_arg("-gr_bindless_debug", nullptr, AT_NONE);	// Cmdline_gr_bindless_debug (Vulkan only)
+cmdline_parm gr_rt_debug_arg("-gr_rt_debug", "Shows ray tracing hit data: 1 albedo, 2 normal, 3 specular, 4 emissive, 5 factors. Add 10 for the G-buffer, 20 for the difference. 31 to 36 light test, 41 to 46 with shadows, 51 BRDF test", AT_INT); // Cmdline_gr_rt_debug (Vulkan only)
+cmdline_parm gr_path_trace_arg("-gr_path_trace", "Starts the reference path tracer with this number of samples for each frame", AT_INT); // Path_tracing_settings (Vulkan only)
+cmdline_parm gr_path_trace_direct_arg("-gr_path_trace_direct", "Replaces the raster lights with this number of shadow rays for each pixel", AT_INT); // Path_tracing_settings (Vulkan only)
+cmdline_parm gr_path_trace_gi_arg("-gr_path_trace_gi", "Replaces the raster lights and the ambient light with this number of paths for each pixel", AT_INT); // Path_tracing_settings (Vulkan only)
+cmdline_parm gr_path_trace_no_denoise_arg("-gr_path_trace_no_denoise", "Shows the traced light without the denoiser", AT_NONE); // Path_tracing_settings.denoise
+cmdline_parm gr_path_trace_bounces_arg("-gr_path_trace_bounces", "The maximum number of bounces of the path tracer", AT_INT); // Path_tracing_settings.bounces
+cmdline_parm gr_path_trace_ambient_arg("-gr_path_trace_ambient", "Multiplies the ambient light of the path tracer. 0 gives the physical result", AT_FLOAT); // Path_tracing_settings.ambient
+cmdline_parm gr_path_trace_test_arg("-gr_path_trace_test", "Path tracer test: 1 furnace, 2 direct light, 3 uniform sampling, 4 environment map. Direct light mode: 5 mean of all frames, 6 all lights", AT_INT); // Path_tracing_settings.test
 cmdline_parm gr_sync_validation_arg("-gr_sync_validation", nullptr, AT_NONE); // Cmdline_gr_sync_validation (implies -gr_debug)
 cmdline_parm log_to_stdout_arg("-stdout_log", nullptr, AT_NONE); // Cmdline_log_to_stdout
 cmdline_parm slow_frames_ok_arg("-slow_frames_ok", nullptr, AT_NONE);	// Cmdline_slow_frames_ok
@@ -583,6 +593,8 @@ bool Cmdline_frame_profile = false;
 bool Cmdline_show_video_info = false;
 bool Cmdline_debug_window = false;
 bool Cmdline_graphics_debug_output = false;
+bool Cmdline_gr_bindless_debug = false;
+int Cmdline_gr_rt_debug = 0;
 bool Cmdline_gr_sync_validation = false;
 bool Cmdline_log_to_stdout = false;
 bool Cmdline_slow_frames_ok = false;
@@ -2471,6 +2483,56 @@ bool SetCmdlineParams()
 
 	if (graphics_debug_output_arg.found()) {
 		Cmdline_graphics_debug_output = true;
+	}
+
+	if (gr_bindless_debug_arg.found()) {
+		Cmdline_gr_bindless_debug = true;
+	}
+
+	if (gr_rt_debug_arg.found()) {
+		Cmdline_gr_rt_debug = gr_rt_debug_arg.get_int();
+	}
+
+	const char* path_tracing_reason = nullptr;
+	if (gr_path_trace_arg.found()) {
+		path_tracing_reason = "-gr_path_trace";
+		Path_tracing_settings.mode = PathTracingMode::Reference;
+		Path_tracing_settings.samples = std::clamp(gr_path_trace_arg.get_int(), 1, PATH_TRACING_MAX_SAMPLES);
+	}
+
+	if (gr_path_trace_direct_arg.found()) {
+		path_tracing_reason = "-gr_path_trace_direct";
+		Path_tracing_settings.mode = PathTracingMode::DirectLight;
+		Path_tracing_settings.light_rays = std::clamp(gr_path_trace_direct_arg.get_int(), 1, PATH_TRACING_MAX_LIGHT_RAYS);
+	}
+
+	if (gr_path_trace_gi_arg.found()) {
+		path_tracing_reason = "-gr_path_trace_gi";
+		Path_tracing_settings.mode = PathTracingMode::GlobalIllumination;
+		Path_tracing_settings.light_rays = std::clamp(gr_path_trace_gi_arg.get_int(), 1, PATH_TRACING_MAX_LIGHT_RAYS);
+	}
+
+	if (path_tracing_reason != nullptr) {
+		options::OptionsManager::instance()->setOverride("Graphics.PathTracing",
+			std::unique_ptr<json_t>(json_integer(static_cast<int>(Path_tracing_settings.mode))), path_tracing_reason);
+	}
+
+	if (gr_path_trace_no_denoise_arg.found()) {
+		Path_tracing_settings.denoise = false;
+	}
+
+	if (gr_path_trace_bounces_arg.found()) {
+		Path_tracing_settings.bounces = std::clamp(gr_path_trace_bounces_arg.get_int(), 0, PATH_TRACING_MAX_BOUNCES);
+		Path_tracing_settings.gi_bounces = std::clamp(Path_tracing_settings.bounces, 1, PATH_TRACING_MAX_GI_BOUNCES);
+	}
+
+	if (gr_path_trace_ambient_arg.found()) {
+		Path_tracing_settings.ambient = std::clamp(gr_path_trace_ambient_arg.get_float(), 0.0f, PATH_TRACING_MAX_AMBIENT);
+	}
+
+	if (gr_path_trace_test_arg.found()) {
+		Path_tracing_settings.test = static_cast<PathTracingTest>(
+			std::clamp(gr_path_trace_test_arg.get_int(), 0, static_cast<int>(PathTracingTest::AllLights)));
 	}
 
 	if (gr_sync_validation_arg.found()) {

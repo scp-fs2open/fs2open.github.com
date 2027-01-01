@@ -64,6 +64,17 @@ struct relative_camera {
 		vm_matrix4_x_matrix4(&rotation_proj, &gr_projection_matrix, &rotation);
 		position = view_position;
 	}
+
+	// Transforms a world offset to the current camera to clip coordinates of the previous camera, for a point that did not
+	// move in the world
+	matrix4 offset_to_previous_clip() const
+	{
+		const vec3d movement = position - previous_position;
+		matrix4 translation, result;
+		vm_matrix4_set_transform(&translation, &vmd_identity_matrix, &movement);
+		vm_matrix4_x_matrix4(&result, &previous_rotation_proj, &translation);
+		return result;
+	}
 };
 
 struct temporal_view {
@@ -74,6 +85,7 @@ struct temporal_view {
 	vec3d cockpit_sway = vmd_zero_vector;
 	vec3d cockpit_last_sway = vmd_zero_vector;
 	bool reset_requested = true;
+	uint32_t scene_count = 0;
 };
 
 // In VR, each eye's previous frame is its own, not the other eye's
@@ -85,11 +97,23 @@ temporal_view& current_temporal_view()
 }
 }
 
+static uint32_t Temporal_reset_count = 0;
 static const velocity_camera* Current_velocity_camera = &Temporal_views[0].scene;
 static float Scene_viewport_rect[4] = {0.0f, 0.0f, 1.0f, 1.0f};
 
+uint32_t gr_get_temporal_reset_count()
+{
+	return Temporal_reset_count;
+}
+
+uint32_t gr_get_scene_camera_count()
+{
+	return current_temporal_view().scene_count;
+}
+
 void gr_reset_temporal_history()
 {
+	++Temporal_reset_count;
 	for (auto& view : Temporal_views) {
 		view.reset_requested = true;
 	}
@@ -106,6 +130,7 @@ bool gr_consume_temporal_reset()
 void gr_capture_scene_camera(const vec3d& view_position)
 {
 	auto& view = current_temporal_view();
+	++view.scene_count;
 	view.scene.capture();
 	view.scene_relative.capture(view_position);
 	view.cockpit_last_view_proj = view.cockpit.view_proj;
@@ -143,6 +168,29 @@ void gr_end_cockpit_camera()
 	Current_velocity_camera = &current_temporal_view().scene;
 }
 
+bool gr_get_view_reprojection(const matrix4& view, matrix4* reprojection, float viewport_rect[4])
+{
+	const auto& cameras = current_temporal_view();
+	memcpy(viewport_rect, Scene_viewport_rect, sizeof(Scene_viewport_rect));
+
+	matrix4 previous, to_offset = view;
+	if (Current_velocity_camera == &cameras.cockpit) {
+		// The cockpit is always near the origin, so its matrices are exact
+		previous = cameras.cockpit.previous_view_proj;
+	} else {
+		previous = cameras.scene_relative.offset_to_previous_clip();
+		to_offset.a1d[12] = to_offset.a1d[13] = to_offset.a1d[14] = 0.0f;
+	}
+
+	matrix4 inverse_view;
+	if (!vm_inverse_matrix4(&inverse_view, &to_offset)) {
+		vm_matrix4_set_identity(reprojection);
+		return false;
+	}
+	vm_matrix4_x_matrix4(reprojection, &previous, &inverse_view);
+	return true;
+}
+
 void gr_get_scene_reprojection(matrix4* reprojection, float viewport_rect[4])
 {
 	const auto& camera = current_temporal_view().scene_relative;
@@ -155,11 +203,7 @@ void gr_get_scene_reprojection(matrix4* reprojection, float viewport_rect[4])
 		return;
 	}
 
-	// Moves a point from an offset to the current camera to an offset to the previous camera
-	const vec3d movement = camera.position - camera.previous_position;
-	matrix4 translation, previous;
-	vm_matrix4_set_transform(&translation, &vmd_identity_matrix, &movement);
-	vm_matrix4_x_matrix4(&previous, &camera.previous_rotation_proj, &translation);
+	const matrix4 previous = camera.offset_to_previous_clip();
 	vm_matrix4_x_matrix4(reprojection, &previous, &inverse_current);
 }
 

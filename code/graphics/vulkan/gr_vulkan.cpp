@@ -165,6 +165,8 @@ bool vulkan_is_capable(gr_capability capability)
 		return vulkan_upscaler_available();
 	case gr_capability::CAPABILITY_SCREEN_SPACE_AO:
 		return true;
+	case gr_capability::CAPABILITY_PATH_TRACING:
+		return getRaytracingManager() != nullptr && getRaytracingManager()->isEnabled() && getBindlessTable() != nullptr;
 	}
 	return false;
 }
@@ -724,7 +726,8 @@ void init_function_pointers()
 bool vulkan_frame_tlas_pending()
 {
 	auto* rt = getRaytracingManager();
-	return rt != nullptr && rt->isEnabled() && shadows_rt_scene_needed() && !rt->isTlasBuiltThisFrame();
+	return rt != nullptr && rt->isEnabled() && !rt->isTlasBuiltThisFrame() &&
+		(shadows_rt_scene_needed() || VulkanRaytracingManager::isHitDataWanted());
 }
 
 void vulkan_build_frame_tlas()

@@ -7,6 +7,7 @@
 #include "VulkanBuffer.h"
 #include "VulkanTexture.h"
 #include "VulkanShader.h"
+#include "VulkanBindless.h"
 #include "VulkanDescriptorManager.h"
 #include "VulkanPipeline.h"
 #include "VulkanState.h"
@@ -73,6 +74,9 @@ struct PhysicalDeviceValues {
 	// (RequiredDeviceExtensions), so this only guards against a device that
 	// exposes the extension without the feature -- see isDeviceUnsuitable().
 	bool synchronization2FeatureSupported = false;
+
+	// All the descriptor indexing features that the bindless texture table needs
+	bool bindlessFeaturesSupported = false;
 
 	SCP_vector<vk::ExtensionProperties> extensions;
 
@@ -364,6 +368,11 @@ class VulkanRenderer {
 	 * the corresponding feature bits enabled on the logical device)
 	 */
 	bool supportsRaytracedShadows() const { return m_supportsRaytracedShadows; }
+
+	/**
+	 * @brief Check if compute shaders can use the bindless texture table (see VulkanBindless.h)
+	 */
+	bool supportsBindlessTextures() const { return m_supportsBindlessTextures; }
 
 	/**
 	 * @brief Switch from swap chain pass to HDR scene pass
@@ -783,6 +792,7 @@ class VulkanRenderer {
 	// Shader, descriptor, and pipeline management
 	std::unique_ptr<VulkanShaderManager> m_shaderManager;
 	std::unique_ptr<VulkanDescriptorManager> m_descriptorManager;
+	std::unique_ptr<VulkanBindlessTable> m_bindlessTable;
 	std::unique_ptr<VulkanPipelineManager> m_pipelineManager;
 	bool m_persistPipelineCache = false; // see canPersistPipelineCache()
 
@@ -805,6 +815,7 @@ class VulkanRenderer {
 
 	bool m_supportsShaderViewportLayerOutput = false;  // VK_EXT_shader_viewport_index_layer
 	bool m_supportsRaytracedShadows = false;  // VK_KHR_ray_query + VK_KHR_acceleration_structure + VK_KHR_deferred_host_operations
+	bool m_supportsBindlessTextures = false;  // Vulkan 1.2 descriptor indexing, and the table exists
 	vk::SampleCountFlagBits m_msaaSampleCount = vk::SampleCountFlagBits::e1;  // Validated MSAA sample count
 	bool m_renderTargetActive = false;  // True when rendering to off-screen RT (bm_set_render_target)
 	tcache_slot_vulkan* m_screenLayer = nullptr;

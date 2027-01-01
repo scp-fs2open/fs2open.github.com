@@ -103,7 +103,7 @@ struct PipelineConfigHasher {
 bool canPersistPipelineCache(vk::DriverId driverId, uint32_t driverVersion);
 
 /**
- * @brief Manages Vulkan graphics pipelines
+ * @brief Manages Vulkan graphics and compute pipelines
  *
  * Creates and caches pipelines based on configuration. Uses VkPipelineCache
  * for driver-level caching and an application-level cache for fast lookups.
@@ -144,12 +144,26 @@ public:
 	 * @brief Destroy all cached pipelines; later getPipeline calls build them again
 	 * @note No submitted or recording command buffer may still use them
 	 */
-	void forgetAllPipelines() { m_pipelines.clear(); }
+	void forgetAllPipelines()
+	{
+		m_pipelines.clear();
+		m_computePipelines.clear();
+	}
+
+	/**
+	 * @brief Get or create a compute pipeline
+	 *
+	 * Compute passes do not use getPipelineLayout(). Each pass owns its layout, and must keep it
+	 * until shutdown, because the layout is part of the cache key.
+	 *
+	 * @return Pipeline handle, or null handle on failure. A failure is also cached.
+	 */
+	vk::Pipeline getComputePipeline(shader_type type, unsigned int flags, vk::PipelineLayout layout);
 
 	/**
 	 * @brief Get the common pipeline layout
 	 *
-	 * All pipelines share the same pipeline layout (descriptor set layouts
+	 * All graphics pipelines share the same pipeline layout (descriptor set layouts
 	 * and push constant ranges).
 	 */
 	vk::PipelineLayout getPipelineLayout() const { return m_pipelineLayout.get(); }
@@ -211,6 +225,15 @@ private:
 
 	// Application-level pipeline cache: config -> pipeline
 	SCP_unordered_map<PipelineConfig, vk::UniquePipeline, PipelineConfigHasher> m_pipelines;
+
+	struct ComputePipeline {
+		shader_type type;
+		unsigned int flags;
+		vk::PipelineLayout layout;
+		vk::UniquePipeline pipeline;
+	};
+	// There are only a few, so a linear search is sufficient
+	SCP_vector<ComputePipeline> m_computePipelines;
 
 	// Vertex format cache
 	VulkanVertexFormatCache m_vertexFormatCache;

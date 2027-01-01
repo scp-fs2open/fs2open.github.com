@@ -363,10 +363,8 @@ void VulkanStateTracker::bindIndexBuffer(vk::Buffer buffer, vk::DeviceSize offse
 	m_cmdBuffer.bindIndexBuffer(buffer, offset, indexType);
 }
 
-void VulkanStateTracker::applyDynamicState()
+vk::Viewport VulkanStateTracker::getPixelViewport() const
 {
-	Assertion(m_cmdBuffer, "applyDynamicState called without active command buffer!");
-
 	vk::Viewport viewport = m_viewport;
 	if (m_viewportInScreenUnits) {
 		viewport.x *= m_screenScaleX;
@@ -374,14 +372,26 @@ void VulkanStateTracker::applyDynamicState()
 		viewport.width *= m_screenScaleX;
 		viewport.height *= m_screenScaleY;
 	}
+	return viewport;
+}
+
+vk::Viewport VulkanStateTracker::getJitteredViewport() const
+{
+	vk::Viewport viewport = getPixelViewport();
+	if (isUpscaledScenePass()) {
+		viewport.x += m_upscalerJitterX;
+		viewport.y += m_upscalerJitterY;
+	}
+	return viewport;
+}
+
+void VulkanStateTracker::applyDynamicState()
+{
+	Assertion(m_cmdBuffer, "applyDynamicState called without active command buffer!");
 
 	if (m_viewportDirty) {
-		vk::Viewport jittered = viewport;
-		if (isUpscaledScenePass()) {
-			jittered.x += m_upscalerJitterX;
-			jittered.y += m_upscalerJitterY;
-		}
-		m_cmdBuffer.setViewport(0, 1, &jittered);
+		const vk::Viewport viewport = getJitteredViewport();
+		m_cmdBuffer.setViewport(0, 1, &viewport);
 		m_viewportDirty = false;
 	}
 
@@ -393,6 +403,7 @@ void VulkanStateTracker::applyDynamicState()
 			// Set scissor to full viewport when disabled.
 			// Handle negative viewport height (VK_KHR_maintenance1 Y-flip):
 			// when height < 0, the viewport covers [y+height, y] in framebuffer Y.
+			const vk::Viewport viewport = getPixelViewport();
 			vk::Rect2D fullScissor;
 			float vy = viewport.y;
 			float vh = viewport.height;
