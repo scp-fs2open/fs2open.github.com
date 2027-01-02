@@ -293,7 +293,7 @@ void debris_process_post(object * obj, float frame_time)
 		db->lifeleft -= frame_time;
 		if (db->lifeleft < 0.0f) {
 			debris_start_death_roll(obj, db);
-			return;			// a script hook can create debris, which can move this piece in memory
+			return;			// the piece has just been marked for deletion, so its arcs don't need an update
 		}
 	}
 
