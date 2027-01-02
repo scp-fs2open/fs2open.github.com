@@ -10,6 +10,7 @@
 
 #include "bmpman/bmpman.h"
 #include "controlconfig/controlsconfig.h"
+#include "executor/global_executors.h"
 #include "gamesequence/gamesequence.h"
 #include "graphics/openxr.h"
 #include "hud/hud.h"
@@ -155,6 +156,12 @@ void script_init()
 
 	mprintf(("SCRIPTING: Beginning Lua initialization...\n"));
 	Script_system.CreateLuaState();
+
+	// Waiting scripts hold Lua references. The copies keep the executors alive if the state is only destroyed at exit.
+	Script_system.OnStateDestroy.add([sim = executor::OnSimulationExecutor, frame = executor::OnFrameExecutor](lua_State*) {
+		sim->clear();
+		frame->clear();
+	});
 
 	if (Output_scripting_meta || Output_scripting_json || Output_scripting_luastub) {
 		const auto doc = Script_system.OutputDocumentation([](const SCP_string& error) {

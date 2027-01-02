@@ -369,15 +369,11 @@ ADE_INDEXER(l_Mission_Debris, "number Index", "Array of debris in the current mi
 		return ade_set_error(L, "o", l_Debris.Set(object_h()));
 	}
 
-	idx--; // Lua -> C
+	int objnum = -1;
+	if (idx > 0)
+		objnum = object_subclass_at_index(Debris, Debris.size(), idx);
 
-	if( idx >= 0 && idx < (int)Debris.size() ) {
-		if (Debris[idx].objnum == -1) //Somehow accessed an invalid debris piece
-			return ade_set_error(L, "o", l_Debris.Set(object_h()));
-		return ade_set_args(L, "o", l_Debris.Set(object_h(Debris[idx].objnum)));
-	}
-
-	return ade_set_error(L, "o", l_Debris.Set(object_h()));
+	return ade_set_args(L, "o", l_Debris.Set(object_h(objnum)));
 }
 
 ADE_FUNC(__len, l_Mission_Debris, NULL,
@@ -386,7 +382,7 @@ ADE_FUNC(__len, l_Mission_Debris, NULL,
 		 "number",
 		 "Current number of debris particles")
 {
-	return ade_set_args(L, "i", (int)Debris.size());
+	return ade_set_args(L, "i", object_subclass_count(Debris, Debris.size()));
 }
 
 //****SUBLIBRARY: Mission/EscortShips
@@ -483,6 +479,8 @@ ADE_INDEXER(l_Mission_SEXPVariables, "number/string IndexOrName", "Array of SEXP
 {
 	const char* name   = nullptr;
 	const char* newval = nullptr;
+	// getting a number as a string changes its type, so check this first
+	const bool is_number = lua_type(L, 3) == LUA_TNUMBER;
 	if(!ade_get_args(L, "*s|s", &name, &newval))
 		return ade_set_error(L, "o", l_SEXPVariable.Set(sexpvar_h()));
 
@@ -499,7 +497,7 @@ ADE_INDEXER(l_Mission_SEXPVariables, "number/string IndexOrName", "Array of SEXP
 	{
 		if(ADE_SETTING_VAR && newval != NULL)
 		{
-			idx = sexp_add_variable(newval, name, lua_type(L, 2) == LUA_TNUMBER ? SEXP_VARIABLE_NUMBER : SEXP_VARIABLE_STRING);
+			idx = sexp_add_variable(newval, name, is_number ? SEXP_VARIABLE_NUMBER : SEXP_VARIABLE_STRING);
 		}
 
 		//We have failed.
@@ -1577,6 +1575,9 @@ ADE_FUNC(createDebris,
 		}
 	}
 
+	if (submodel_num >= 0 && submodel_num >= model_get(model_num)->n_models)
+		return ade_set_args(L, "o", l_Debris.Set(object_h()));
+
 	ade_get_args(L, "|**oooffoof",
 		l_Vector.GetPtr(&pos),
 		l_Matrix.GetPtr(&orient_h),
@@ -1596,11 +1597,18 @@ ADE_FUNC(createDebris,
 		if (!create_flags->isValid() || !create_flags->value)
 			return ade_set_args(L, "o", l_Debris.Set(object_h()));
 
-		is_hull = (*create_flags->value & LE_DC_IS_HULL);
-		vaporize = (*create_flags->value & LE_DC_VAPORIZE);
-		set_velocity = (*create_flags->value & LE_DC_SET_VELOCITY);
-		fire_hook = (*create_flags->value & LE_DC_FIRE_HOOK);
+		// the LE_ constants are ids, the bits are in the value
+		auto has_flag = [create_flags](lua_enum flag) { return (*create_flags->value & *enum_h(flag).value) != 0; };
+
+		is_hull = has_flag(LE_DC_IS_HULL);
+		vaporize = has_flag(LE_DC_VAPORIZE);
+		set_velocity = has_flag(LE_DC_SET_VELOCITY);
+		fire_hook = has_flag(LE_DC_FIRE_HOOK);
 	}
+
+	// without a submodel, this is generic or vaporized debris and not a piece of the ship
+	if (submodel_num < 0 && source_class >= 0)
+		model_num = vaporize ? -1 : Ship_info[source_class].generic_debris_model_num;
 
 	int spark_timeout_millis = spark_timeout < 0.0f ? -1 : fl2i(spark_timeout * MILLISECONDS_PER_SECOND);
 

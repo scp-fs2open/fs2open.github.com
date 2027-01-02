@@ -40,19 +40,17 @@ ADE_FUNC(__eq, l_Intelentry, "intel_entry, intel_entry", "Checks if the two entr
 	return ade_set_args(L, "b", idx1 == idx2);
 }
 
-ADE_VIRTVAR(Name, l_Intelentry, "string", "Intel entry name", "string", "Intel entry name, or an empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_Intelentry, nullptr, "Intel entry name", "string", "Intel entry name, or an empty string if handle is invalid")
 {
 	int idx = 0;
-	const char* s = nullptr;
-	if(!ade_get_args(L, "o|s", l_Intelentry.Get(&idx), &s))
+	if(!ade_get_args(L, "o", l_Intelentry.Get(&idx)))
 		return ade_set_error(L, "s", "");
 
 	if(idx < 0 || idx >= intel_info_size())
 		return ade_set_error(L, "s", "");
 
-	if(ADE_SETTING_VAR && s != nullptr) {
-		SCP_truncate_copy(Intel_info[idx].name, s);
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", Intel_info[idx].name);
 }

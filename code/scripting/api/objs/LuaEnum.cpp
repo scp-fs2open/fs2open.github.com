@@ -22,7 +22,7 @@ bool lua_enum_h::isValid() const
 
 ADE_OBJ(l_LuaEnum, lua_enum_h, "LuaEnum", "Lua Enum handle");
 
-ADE_VIRTVAR(Name, l_LuaEnum, "string", "The enum name", "string", "The enum name or nil if handle is invalid")
+ADE_VIRTVAR(Name, l_LuaEnum, nullptr, "The enum name", "string", "The enum name or nil if handle is invalid")
 {
 	lua_enum_h lua_enum;
 	const char* enum_name = nullptr;

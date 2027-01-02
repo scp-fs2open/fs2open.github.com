@@ -314,6 +314,10 @@ void model_unload(int modelnum, int force)
 		if (pm->id == si.model_num_hud) {
 			si.model_num_hud = -1;
 		}
+
+		if (pm->id == si.generic_debris_model_num) {
+			si.generic_debris_model_num = -1;
+		}
 	}
 
 	// need to reset weapon models as well

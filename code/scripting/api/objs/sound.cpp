@@ -420,7 +420,7 @@ ADE_VIRTVAR(Duration, l_Soundfile, "number", "The duration of the sound file, in
 	return ade_set_args(L, "f", i2fl(duration) / 1000.0f);
 }
 
-ADE_VIRTVAR(Filename, l_Soundfile, "string", "The filename of the file", "string", "The file name or empty string on error")
+ADE_VIRTVAR(Filename, l_Soundfile, nullptr, "The filename of the file", "string", "The file name or empty string on error")
 {
 	soundfile_h* handle = nullptr;
 
@@ -429,6 +429,9 @@ ADE_VIRTVAR(Filename, l_Soundfile, "string", "The filename of the file", "string
 
 	if (!handle->idx.isValid())
 		return ade_set_error(L, "s", "");
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	const char* filename = snd_get_filename(handle->idx);
 

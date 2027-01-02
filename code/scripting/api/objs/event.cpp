@@ -10,11 +10,10 @@ namespace scripting::api
 ADE_OBJ(l_Event, int, "mission_event", "Mission event handle");
 ADE_OBJ_VALIDATOR(l_Event, idx, Mission_events.in_bounds(idx));
 
-ADE_VIRTVAR(Name, l_Event, "string", "Mission event name", "string", nullptr)
+ADE_VIRTVAR(Name, l_Event, nullptr, "Mission event name", "string", nullptr)
 {
 	int idx = 0;
-	const char* s = nullptr;
-	if (!ade_get_args(L, "o|s", l_Event.Get(&idx), &s))
+	if (!ade_get_args(L, "o", l_Event.Get(&idx)))
 		return ade_set_error(L, "s", "");
 
 	if (idx < 0 || idx >= (int)Mission_events.size())
@@ -22,9 +21,8 @@ ADE_VIRTVAR(Name, l_Event, "string", "Mission event name", "string", nullptr)
 
 	mission_event *mep = &Mission_events[idx];
 
-	if (ADE_SETTING_VAR && s != nullptr) {
-		mep->name = s;
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", mep->name.c_str());
 }

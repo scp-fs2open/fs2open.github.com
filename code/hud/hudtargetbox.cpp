@@ -906,9 +906,11 @@ void HudGaugeTargetBox::renderTargetDebris(object *target_objp)
 	const char *printable_ship_class;
 	if (debrisp->parent_alt_name >= 0)
 		printable_ship_class = mission_parse_lookup_alt_index(debrisp->parent_alt_name);
-	else
+	else if (debrisp->ship_info_index >= 0)
 		printable_ship_class = Ship_info[debrisp->ship_info_index].get_display_name();
-	
+	else
+		printable_ship_class = "";
+
 	renderString(position[0] + Class_offsets[0], position[1] + Class_offsets[1], EG_TBOX_CLASS, printable_ship_class);	
 	renderString(position[0] + Name_offsets[0], position[1] + Name_offsets[1], EG_TBOX_NAME, XSTR("debris", 348));	
 }
@@ -2108,7 +2110,7 @@ void HudGaugeTargetBox::showTargetData(float  /*frametime*/, bool config)
 
 		case OBJ_DEBRIS:
 			debrisp = &Debris[target_objp->instance];
-			sip = &Ship_info[debrisp->ship_info_index];
+			sip = debrisp->ship_info_index >= 0 ? &Ship_info[debrisp->ship_info_index] : nullptr;
 			break;
 
 		case OBJ_WEAPON:

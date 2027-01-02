@@ -43,7 +43,7 @@ ADE_FUNC(__eq, l_DecalDefinitionclass, "decaldefinition, decaldefinition", "Chec
 	return ade_set_args(L, "b", idx1 == idx2);
 }
 
-ADE_VIRTVAR(Name, l_DecalDefinitionclass, "string", "Decal definition name", "string", "Decal definition name, or empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_DecalDefinitionclass, nullptr, "Decal definition name", "string", "Decal definition name, or empty string if handle is invalid")
 {
 	int idx = 0;
 	const char* s = nullptr;

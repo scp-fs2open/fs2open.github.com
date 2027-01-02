@@ -47,11 +47,14 @@ ADE_FUNC(__eq, l_WingFormation, "wingformation, wingformation", "Checks if the t
 	return ade_set_args(L, "b", idx1 == idx2);
 }
 
-ADE_VIRTVAR(Name, l_WingFormation, "string", "Wing formation name", "string", "Wing formation name, or empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_WingFormation, nullptr, "Wing formation name", "string", "Wing formation name, or empty string if handle is invalid")
 {
 	int formation_id = 0;
 	if (!ade_get_args(L, "o", l_WingFormation.Get(&formation_id)))
 		return ade_set_error(L, "s", "");
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	if (formation_id == 0)
 		return ade_set_args(L, "s", "Default");
@@ -60,9 +63,6 @@ ADE_VIRTVAR(Name, l_WingFormation, "string", "Wing formation name", "string", "W
 
 	if (formation_id < 0 || formation_id >= (int)Wing_formations.size())
 		return ade_set_error(L, "s", "");
-
-	if (ADE_SETTING_VAR)
-		LuaError(L, "This property is read-only");
 
 	return ade_set_args(L, "s", Wing_formations[formation_id].name);
 }

@@ -25,19 +25,17 @@ ADE_FUNC(__tostring, l_Camera, NULL, "Camera name", "string", "Camera name, or a
 	return ade_set_args(L, "s", cid.getCamera()->get_name());
 }
 
-ADE_VIRTVAR(Name, l_Camera, "string", "New camera name", "string", "Camera name")
+ADE_VIRTVAR(Name, l_Camera, nullptr, "Camera name", "string", "Camera name")
 {
 	camid cid;
-	const char* s = nullptr;
-	if(!ade_get_args(L, "o|s", l_Camera.Get(&cid), &s))
+	if(!ade_get_args(L, "o", l_Camera.Get(&cid)))
 		return ade_set_error(L, "s", "");
 
 	if(!cid.isValid())
 		return ade_set_error(L, "s", "");
 
-	if(ADE_SETTING_VAR && s != NULL) {
-		cid.getCamera()->set_name(s);
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", cid.getCamera()->get_name());
 }

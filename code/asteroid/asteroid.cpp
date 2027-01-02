@@ -837,6 +837,9 @@ void asteroid_level_init()
 		for (auto& ast : Asteroid_info)
 			ast.damage_type_idx = ast.damage_type_idx_sav;
 
+		for (auto& ast : Asteroids)
+			ast.objnum = -1;
+
 		Num_asteroids = 0;
 		asteroid_obj_list_init();
 		Asteroid_targets.clear();
@@ -1096,6 +1099,7 @@ void asteroid_delete( object * obj )
 	}
 
 	asp->flags = 0;
+	asp->objnum = -1;
 	Num_asteroids--;
 	Assert(Num_asteroids >= 0);
 

@@ -17,7 +17,7 @@ namespace api {
 ADE_OBJ(l_Persona, int, "persona", "Persona handle");
 ADE_OBJ_VALIDATOR(l_Persona, idx, Personas.in_bounds(idx));
 
-ADE_VIRTVAR(Name, l_Persona, "string", "The name of the persona", "string", "The name or empty string on error")
+ADE_VIRTVAR(Name, l_Persona, nullptr, "The name of the persona", "string", "The name or empty string on error")
 {
 	int idx = -1;
 
@@ -26,6 +26,9 @@ ADE_VIRTVAR(Name, l_Persona, "string", "The name of the persona", "string", "The
 
 	if (!SCP_vector_inbounds(Personas, idx))
 		return ade_set_error(L, "s", "");
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", Personas[idx].name);
 }
@@ -88,7 +91,7 @@ ADE_FUNC(hasCustomData, l_Persona, nullptr, "Detects whether the persona has any
 ADE_OBJ(l_Message, int, "message", "Handle to a mission message");
 ADE_OBJ_VALIDATOR(l_Message, idx, Messages.in_bounds(idx));
 
-ADE_VIRTVAR(Name, l_Message, "string", "The name of the message as specified in the mission file", "string", "The name or an empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_Message, nullptr, "The name of the message as specified in the mission file", "string", "The name or an empty string if handle is invalid")
 {
 	int idx = -1;
 	if (!ade_get_args(L, "o", l_Message.Get(&idx)))
@@ -96,6 +99,9 @@ ADE_VIRTVAR(Name, l_Message, "string", "The name of the message as specified in 
 
 	if (!SCP_vector_inbounds(Messages, idx))
 		return ade_set_error(L, "s", "");
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", Messages[idx].name);
 }

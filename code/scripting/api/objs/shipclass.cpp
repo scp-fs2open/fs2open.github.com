@@ -146,19 +146,17 @@ ADE_FUNC(__eq, l_Shipclass, "shipclass, shipclass", "Checks if the two classes a
 }
 
 
-ADE_VIRTVAR(Name, l_Shipclass, "string", "Ship class name", "string", "Ship class name, or an empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_Shipclass, nullptr, "Ship class name", "string", "Ship class name, or an empty string if handle is invalid")
 {
 	int idx = 0;
-	const char* s = nullptr;
-	if(!ade_get_args(L, "o|s", l_Shipclass.Get(&idx), &s))
+	if(!ade_get_args(L, "o", l_Shipclass.Get(&idx)))
 		return ade_set_error(L, "s", "");
 
 	if(idx < 0 || idx >= ship_info_size())
 		return ade_set_error(L, "s", "");
 
-	if(ADE_SETTING_VAR && s != NULL) {
-		SCP_truncate_copy(Ship_info[idx].name, s);
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", Ship_info[idx].name);
 }

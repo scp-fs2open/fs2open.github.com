@@ -60,4 +60,12 @@ void Executor::process()
 	}
 }
 
+void Executor::clear()
+{
+	std::scoped_lock lock(m_mainMutex, m_pendingWorkItemsMutex);
+
+	m_workItems.clear();
+	m_pendingWorkItems.clear();
+}
+
 } // namespace executor

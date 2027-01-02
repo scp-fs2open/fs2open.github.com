@@ -13,22 +13,20 @@ namespace api {
 ADE_OBJ(l_Species, int, "species", "Species handle");
 ADE_OBJ_VALIDATOR(l_Species, idx, Species_info.in_bounds(idx));
 
-ADE_VIRTVAR(Name, l_Species, "string", "Species name", "string", "Species name, or empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_Species, nullptr, "Species name", "string", "Species name, or empty string if handle is invalid")
 {
 	if(!Species_initted)
 		return ade_set_error(L, "s", "");
 
-	const char* s = nullptr;
 	int idx = 0;
-	if(!ade_get_args(L, "o|s", l_Species.Get(&idx), &s))
+	if(!ade_get_args(L, "o", l_Species.Get(&idx)))
 		return ade_set_error(L, "s", "");
 
 	if(idx < 0 || idx >= (int)Species_info.size())
 		return ade_set_error(L, "s", "");
 
-	if(ADE_SETTING_VAR && s != nullptr) {
-		SCP_truncate_copy(Species_info[idx].species_name, s);
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", Species_info[idx].species_name);
 }

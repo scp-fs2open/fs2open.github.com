@@ -44,11 +44,10 @@ ADE_FUNC(__tostring, l_GameState, NULL, "Game state name", "string", "Game state
 	return ade_set_args(L, "s", GS_state_text[gh->Get()]);
 }
 
-ADE_VIRTVAR(Name, l_GameState,"string", "Game state name", "string", "Game state name, or empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_GameState, nullptr, "Game state name", "string", "Game state name, or empty string if handle is invalid")
 {
 	gamestate_h *gh = NULL;
-	const char* n_name = nullptr;
-	if(!ade_get_args(L, "o|s", l_GameState.GetPtr(&gh), &n_name))
+	if(!ade_get_args(L, "o", l_GameState.GetPtr(&gh)))
 		return ade_set_error(L, "s", "");
 
 	if(!gh->isValid())
@@ -56,10 +55,8 @@ ADE_VIRTVAR(Name, l_GameState,"string", "Game state name", "string", "Game state
 
 	int sdx = gh->Get();
 
-	if(ADE_SETTING_VAR)
-	{
-		Error(LOCATION, "Can't set game state names at this time");
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", GS_state_text[sdx]);
 }

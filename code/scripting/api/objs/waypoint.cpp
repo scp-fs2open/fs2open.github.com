@@ -118,20 +118,18 @@ ADE_FUNC(__tostring, l_WaypointList, nullptr, "Returns name of waypoint list (if
 	return ade_set_args(L, "s", wlh->getList()->get_name());
 }
 
-ADE_VIRTVAR(Name, l_WaypointList, "string", "Name of WaypointList", "string", "Waypointlist name, or empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_WaypointList, nullptr, "Name of WaypointList", "string", "Waypointlist name, or empty string if handle is invalid")
 {
 	waypointlist_h* wlh = NULL;
-	const char* s       = nullptr;
-	if ( !ade_get_args(L, "o|s", l_WaypointList.GetPtr(&wlh), &s) ) {
+	if ( !ade_get_args(L, "o", l_WaypointList.GetPtr(&wlh)) ) {
 		return ade_set_error(L, "s", "");
 	}
 	if (!wlh || !wlh->isValid()) {
 		return ade_set_error(L, "s", "");
 	}
 
-	if(ADE_SETTING_VAR && s != NULL) {
-		wlh->getList()->set_name(s);
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args( L, "s", wlh->getList()->get_name());
 }

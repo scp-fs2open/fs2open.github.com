@@ -386,25 +386,22 @@ ADE_VIRTVAR(GunPosition, l_Subsystem, "vector", "Subsystem gun position with reg
 	return ade_set_args(L, "o", l_Vector.Set(sm->offset));
 }
 
-ADE_VIRTVAR(Name, l_Subsystem, "string", "Subsystem name", "string", "Subsystem name, or an empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_Subsystem, nullptr, "Subsystem name", "string", "Subsystem name, or an empty string if handle is invalid")
 {
 	ship_subsys_h *sso = nullptr;
-	const char* s = nullptr;
-	if(!ade_get_args(L, "o|s", l_Subsystem.GetPtr(&sso), &s))
+	if(!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ade_set_error(L, "s", "");
 
 	if (!sso->isValid())
 		return ade_set_error(L, "s", "");
 
-	if(ADE_SETTING_VAR && s != NULL && strlen(s))
-	{
-		ship_subsys_set_name(sso->ss, s);
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", ship_subsys_get_name(sso->ss));
 }
 
-ADE_VIRTVAR(NameOnHUD, l_Subsystem, "string", "Subsystem name as it would be displayed on the HUD", "string", "Subsystem name on HUD, or an empty string if handle is invalid")
+ADE_VIRTVAR(NameOnHUD, l_Subsystem, nullptr, "Subsystem name as it would be displayed on the HUD", "string", "Subsystem name on HUD, or an empty string if handle is invalid")
 {
 	ship_subsys_h *sso = nullptr;
 
@@ -420,7 +417,7 @@ ADE_VIRTVAR(NameOnHUD, l_Subsystem, "string", "Subsystem name as it would be dis
 	return ade_set_args(L, "s", ship_subsys_get_name_on_hud(sso->ss));
 }
 
-ADE_VIRTVAR(CanonicalName, l_Subsystem, "string", "Canonical subsystem name that can be used to reference this subsystem in a SEXP or script", "string", "Canonical subsystem name, or an empty string if handle is invalid")
+ADE_VIRTVAR(CanonicalName, l_Subsystem, nullptr, "Canonical subsystem name that can be used to reference this subsystem in a SEXP or script", "string", "Canonical subsystem name, or an empty string if handle is invalid")
 {
 	ship_subsys_h *sso = nullptr;
 
