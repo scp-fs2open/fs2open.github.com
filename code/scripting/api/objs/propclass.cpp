@@ -49,7 +49,7 @@ ADE_FUNC(__eq,
 
 ADE_VIRTVAR(Name,
 	l_Propclass,
-	"string",
+	nullptr,
 	"Prop class name",
 	"string",
 	"Prop class name, or an empty string if handle is invalid")

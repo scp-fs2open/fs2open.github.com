@@ -9,7 +9,7 @@ namespace api {
 
 ADE_OBJ(l_SEXPVariable, sexpvar_h, "sexpvariable", "SEXP Variable handle");
 
-ADE_VIRTVAR(Name, l_SEXPVariable, "string", "SEXP Variable name.", "string", "SEXP Variable name, or empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_SEXPVariable, nullptr, "SEXP Variable name.", "string", "SEXP Variable name, or empty string if handle is invalid")
 {
 	sexpvar_h *svh = nullptr;
 	const char* s = nullptr;

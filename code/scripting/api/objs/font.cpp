@@ -90,7 +90,7 @@ ADE_VIRTVAR(Name, l_Font, nullptr, "Name of font (including extension)", "string
 	return ade_set_args(L, "s", fh->Get()->getName().c_str());
 }
 
-ADE_VIRTVAR(FamilyName, l_Font, "string", "Family Name of font. Bitmap fonts always return 'Volition Font'.", "string", nullptr)
+ADE_VIRTVAR(FamilyName, l_Font, nullptr, "Family Name of font. Bitmap fonts always return 'Volition Font'.", "string", nullptr)
 {
 	font_h *fh = nullptr;
 	const char* newname = nullptr;

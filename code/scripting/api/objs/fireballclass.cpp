@@ -40,7 +40,7 @@ ADE_FUNC(__eq, l_Fireballclass, "fireballclass, fireballclass", "Checks if the t
 	return ade_set_args(L, "b", idx1 == idx2);
 }
 
-ADE_VIRTVAR(UniqueID, l_Fireballclass, "string", "Fireball class name", "string", "Fireball class unique id, or empty string if handle is invalid")
+ADE_VIRTVAR(UniqueID, l_Fireballclass, nullptr, "Fireball class name", "string", "Fireball class unique id, or empty string if handle is invalid")
 {
 	int idx = 0;
 	if(!ade_get_args(L, "o", l_Fireballclass.Get(&idx)))
