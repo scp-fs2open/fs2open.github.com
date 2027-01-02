@@ -52,8 +52,8 @@ void populateFromEngineOption(QComboBox* combo, const char* configKey)
 		// options/Option.h), so ValueDescription::serialized is the value itself.
 		//
 		// Position is emphatically not the same thing: the engine filters these lists at runtime --
-		// shadows_remove_unsupported_options() already drops Graphics.ShadowRenderMethod's raytraced
-		// entry on hardware that can't do it -- so the moment any of these gains a filtered entry,
+		// the enumerator of Graphics.ShadowRenderMethod already leaves out the raytraced entry on
+		// hardware that can't do it -- so the moment any of these gains a filtered entry,
 		// index-as-value would silently start selecting the wrong thing.
 		bool parsed = false;
 		const int itemValue = QString::fromStdString(value.serialized).toInt(&parsed);
@@ -199,21 +199,16 @@ void PreferencesDialog::initializeUi() {
 	// Contact hardening needs a GPU feature. Without it, the setting has no effect.
 	ui->shadowContactHardening->setEnabled(shadow_contact_hardening_supported());
 
-	// Only offers Raytraced on a Vulkan build/session with raytraced-shadow hardware support --
-	// shadows_remove_unsupported_options() removes Graphics.ShadowRenderMethod entirely otherwise,
-	// so engineOptionValues() comes back empty and the combo greys itself out. That is also why
-	// there is no separate Vulkan-mode check here: this option already only exists when Vulkan (and
-	// the hardware) can actually honour it.
+	// Only offers Raytraced on a Vulkan build/session with raytraced-shadow hardware support.
+	// Otherwise the enumerator of Graphics.ShadowRenderMethod gives only Shadow Maps (e.g. whenever
+	// qtFRED is running under OpenGL). That is also why there is no separate Vulkan-mode check here.
 	populateFromEngineOption(ui->shadowMethodCombo, "Graphics.ShadowRenderMethod");
-	// Raytraced shadows need Vulkan ray-query hardware support; shadows_remove_unsupported_options()
-	// responds by dropping Graphics.ShadowRenderMethod from the options list entirely rather than
-	// just filtering its Raytraced value, so populateFromEngineOption() above leaves the combo with
-	// no items at all (e.g. whenever qtFRED is running under OpenGL). An empty, greyed-out combo
-	// reads as broken; show the one method that's actually in effect instead, locked in place.
+	// An empty combo reads as broken; show the one method that's actually in effect instead.
 	if (ui->shadowMethodCombo->count() == 0) {
 		ui->shadowMethodCombo->addItem(tr("Shadow Maps"), static_cast<int>(ShadowRenderMethod::ShadowMap));
-		ui->shadowMethodCombo->setEnabled(false);
 	}
+	// With one method there is nothing to select, so lock the combo.
+	ui->shadowMethodCombo->setEnabled(ui->shadowMethodCombo->count() > 1);
 	populateFromEngineOption(ui->aaModeCombo, "Graphics.AAMode");
 	populateFromEngineOption(ui->textureFilterCombo, "Graphics.TextureFilter");
 
