@@ -3173,7 +3173,12 @@ bool bm_release_rendertarget(int handle) {
 		return false;
 	}
 
-	gr_bm_free_data(bm_get_slot(handle), false);
+	// the backend cannot continue to draw into a target that it released
+	if (gr_screen.rendering_to_texture == handle) {
+		bm_set_render_target(-1);
+	}
+
+	gr_bm_release_render_target(bm_get_slot(handle));
 
 	return true;
 }

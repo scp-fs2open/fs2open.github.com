@@ -134,6 +134,12 @@ void vulkan_bm_free_data(bitmap_slot* slot, bool release)
 	texManager->bm_free_data(slot, release);
 }
 
+void vulkan_bm_release_render_target(bitmap_slot* slot)
+{
+	auto* texManager = getTextureManager();
+	texManager->bm_release_render_target(slot);
+}
+
 void vulkan_bm_init(bitmap_slot* slot)
 {
 	auto* texManager = getTextureManager();

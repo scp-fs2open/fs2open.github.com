@@ -284,6 +284,10 @@ void gr_stub_bm_free_data(bitmap_slot* /*slot*/, bool /*release*/)
 {
 }
 
+void gr_stub_bm_release_render_target(bitmap_slot* /*slot*/)
+{
+}
+
 void gr_stub_bm_init(bitmap_slot* /*slot*/)
 {
 }
@@ -544,6 +548,7 @@ void gr_stub_init_function_pointers() {
 
 	// now for the bitmap functions
 	gr_screen.gf_bm_free_data			= gr_stub_bm_free_data;
+	gr_screen.gf_bm_release_render_target	= gr_stub_bm_release_render_target;
 	gr_screen.gf_bm_create				= gr_stub_bm_create;
 	gr_screen.gf_bm_init				= gr_stub_bm_init;
 	gr_screen.gf_bm_page_in_start		= gr_stub_bm_page_in_start;
