@@ -81,6 +81,7 @@ public:
 	void initLetter(char _letter);	// obligatory PC Load Letter joke. (Swifty)
 	void initBarHeight(int _ets_bar_h);
 	void initBitmaps(char *fname);
+	void blitSlice(int frame, int x, int y, int w, int slice_y, int slice_h, float scale, bool config) const;
 	void blitGauge(int index, int ix, int iy, float scale, bool config);
 	void render(float frametime, bool config = false) override;
 	void pageIn() override;

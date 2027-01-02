@@ -110,6 +110,11 @@ public:
     void end_callback();
 
     /**
+    * Whether a SEXP has started a callback and not ended it yet; a second one started now would corrupt the first.
+    */
+    bool callback_is_open() const { return callback_started; }
+
+    /**
     * Convenience function that simply calls the two functions above. Used when the server merely needs to signal the clients that a
     * SEXP has been processed but no additional data needs to be sent.
     */
@@ -213,6 +218,12 @@ public:
     /**********************************
     CLIENT SIDE DATA WRAPPER FUNCTIONS
     *********************************/
+
+    /**
+    * Whether this SEXP has data that hasn't been read yet. A loop over ships needs this rather than get_ship()'s result, which is
+    * also false for a ship this client doesn't have.
+    */
+    bool has_more_data() const;
 
     /**
     * Attempts to remove an int from the SEXP packet and assign it to the value parameter. Returns false if it is unable to do so.

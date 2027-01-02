@@ -61,6 +61,7 @@
 #include "species_defs/species_defs.h"
 #include "sound/audiostr.h"
 #include "mission/missiongrid.h"
+#include "weapon/weapon.h"
 #include "calcrelativecoordsdlg.h"
 #include "reorderdlg.h"
 #include "musicplayerdlg.h"
@@ -1200,12 +1201,21 @@ void CFREDView::OnLButtonUp(UINT nFlags, CPoint point)
 						Assert(Ships[ship].wingnum == -1);
 						char new_name[NAME_LENGTH];
 						wing_bash_ship_name(new_name, Wings[Duped_wing].name, Wings[Duped_wing].wave_count + 1);
+						const int other_ship = ship_name_lookup(new_name, 1);
+						if (other_ship >= 0 && other_ship != ship) {
+							sprintf(msg, "Another ship is already named %s", new_name);
+							MessageBox(msg);
+							break;
+						}
 						rename_ship(ship, new_name);
 						// bash it again for the display name
 						wing_bash_ship_name(&Ships[ship], &Wings[Duped_wing], Wings[Duped_wing].wave_count + 1, true);
 
 						Wings[Duped_wing].ship_index[Wings[Duped_wing].wave_count] = ship;
 						Ships[ship].wingnum = Duped_wing;
+						if (Ships[ship].arrival_cue >= 0)
+							free_sexp2(Ships[ship].arrival_cue);
+						Ships[ship].arrival_cue = Locked_sexp_false;
 
 						wing_objects[Duped_wing][Wings[Duped_wing].wave_count] = OBJ_INDEX(objp);
 						Wings[Duped_wing].wave_count++;
@@ -2804,13 +2814,12 @@ int CFREDView::global_error_check()
 				return -1;
 			}
 
-			if (Ships[i].arrival_location != ArrivalLocation::AT_LOCATION) {
-				if (!Ships[i].arrival_anchor.isValid()){
+			if (Ships[i].wingnum < 0 && Ships[i].arrival_location != ArrivalLocation::AT_LOCATION) {
+				if (!Ships[i].arrival_anchor.isValid() || anchor_ship_was_deleted(Ships[i].arrival_anchor)){
 					if (error("Ship \"%s\" requires a valid arrival target", Ships[i].ship_name)){
 						return 1;
 					}
-				}
-				if (Ships[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
+				} else if (Ships[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
 					check_anchor_for_hangar_bay(anchor_message, anchors_checked, Ships[i].arrival_anchor, Ships[i].ship_name, true, true);
 					if (!anchor_message.empty() && error("%s", anchor_message.c_str())) {
 						return 1;
@@ -2818,13 +2827,12 @@ int CFREDView::global_error_check()
 				}
 			}
 
-			if (Ships[i].departure_location != DepartureLocation::AT_LOCATION) {
-				if (!Ships[i].departure_anchor.isValid()){
+			if (Ships[i].wingnum < 0 && Ships[i].departure_location != DepartureLocation::AT_LOCATION) {
+				if (!Ships[i].departure_anchor.isValid() || anchor_ship_was_deleted(Ships[i].departure_anchor)){
 					if (error("Ship \"%s\" requires a valid departure target", Ships[i].ship_name)){
 						return 1;
 					}
-				}
-				if (Ships[i].departure_location == DepartureLocation::TO_DOCK_BAY) {
+				} else if (Ships[i].departure_location == DepartureLocation::TO_DOCK_BAY) {
 					check_anchor_for_hangar_bay(anchor_message, anchors_checked, Ships[i].departure_anchor, Ships[i].ship_name, true, false);
 					if (!anchor_message.empty() && error("%s", anchor_message.c_str())) {
 						return 1;
@@ -3022,10 +3030,10 @@ int CFREDView::global_error_check()
 			}
 
 			if (Wings[i].arrival_location != ArrivalLocation::AT_LOCATION) {
-				if (!Wings[i].arrival_anchor.isValid())
+				if (!Wings[i].arrival_anchor.isValid() || anchor_ship_was_deleted(Wings[i].arrival_anchor)) {
 					if (error("Wing \"%s\" requires a valid arrival target", Wings[i].name))
 						return 1;
-				if (Wings[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
+				} else if (Wings[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
 					check_anchor_for_hangar_bay(anchor_message, anchors_checked, Wings[i].arrival_anchor, Wings[i].name, false, true);
 					if (!anchor_message.empty() && error("%s", anchor_message.c_str())) {
 						return 1;
@@ -3034,10 +3042,10 @@ int CFREDView::global_error_check()
 			}
 
 			if (Wings[i].departure_location != DepartureLocation::AT_LOCATION) {
-				if (!Wings[i].departure_anchor.isValid())
+				if (!Wings[i].departure_anchor.isValid() || anchor_ship_was_deleted(Wings[i].departure_anchor)) {
 					if (error("Wing \"%s\" requires a valid departure target", Wings[i].name))
 						return 1;
-				if (Wings[i].departure_location == DepartureLocation::TO_DOCK_BAY) {
+				} else if (Wings[i].departure_location == DepartureLocation::TO_DOCK_BAY) {
 					check_anchor_for_hangar_bay(anchor_message, anchors_checked, Wings[i].departure_anchor, Wings[i].name, false, false);
 					if (!anchor_message.empty() && error("%s", anchor_message.c_str())) {
 						return 1;
@@ -3703,6 +3711,8 @@ char *error_check_initial_orders(ai_goal *goals, int ship, int wing)
 			case AI_GOAL_PLAY_DEAD:
 			case AI_GOAL_PLAY_DEAD_PERSISTENT:
 			case AI_GOAL_WARP:
+			case AI_GOAL_DESTROY_TURRET_TYPE:
+			case AI_GOAL_LUA:
 				flag = 0;
 				break;
 
@@ -3728,6 +3738,9 @@ char *error_check_initial_orders(ai_goal *goals, int ship, int wing)
 			case AI_GOAL_FORM_ON_WING:
 			case AI_GOAL_IGNORE:
 			case AI_GOAL_IGNORE_NEW:
+			case AI_GOAL_FLY_TO_SHIP:
+			case AI_GOAL_REARM_REPAIR:
+			case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
 				flag = 2;
 				break;
 
@@ -3884,6 +3897,12 @@ char *error_check_initial_orders(ai_goal *goals, int ship, int wing)
 		}
 
 		switch (goals[i].ai_mode) {
+			case AI_GOAL_DESTROY_TURRET_TYPE:
+			case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+				if (!Weapon_info.in_bounds(goals[i].int_data))
+					return "Unknown weapon type";
+				break;
+
 			case AI_GOAL_GUARD:
 			case AI_GOAL_GUARD_WING:
 				if (team != team2) {	//	MK, added support for TEAM_NEUTRAL.  Won't this work?
@@ -4291,14 +4310,15 @@ void CFREDView::OnRevert()
 		return;
 
 	const CString path = FREDDoc_ptr->GetPathName();
-	FREDDoc_ptr->DeleteContents();
-	FREDDoc_ptr->OnOpenDocument(path);
+	FREDDoc_ptr->SetModifiedFlag(FALSE);
+	// if its file can't be read, the open mission stays, and it is the only copy left
+	if (!FREDDoc_ptr->open_mission(path, true) && !FREDDoc_ptr->GetPathName().IsEmpty())
+		FREDDoc_ptr->SetModifiedFlag();
 }
 
 void CFREDView::OnUpdateRevert(CCmdUI* pCmdUI) 
 {
-	// New clears only the path; a multi-file import or a failed load clears only the name
-	pCmdUI->Enable(*Mission_filename && !FREDDoc_ptr->GetPathName().IsEmpty());
+	pCmdUI->Enable(!FREDDoc_ptr->GetPathName().IsEmpty());
 }
 
 BOOL CFREDView::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
@@ -4702,13 +4722,15 @@ void CFREDView::OnEditCloneMarkedObjects()
 void CFREDView::OnEditDeleteWing() 
 {
 	if (!button_down && (cur_wing >= 0)) {
-		delete_wing();
+		const int r = delete_wing();
 		FREDDoc_ptr->autosave("wing delete");
-		cur_wing = -1;
-		if (!Marked)
-			Ship_editor_dialog.initialize_data(1);
+		if (!r) {
+			cur_wing = -1;
+			if (!Marked)
+				Ship_editor_dialog.initialize_data(1);
 
-		Wing_editor_dialog.initialize_data(1);
+			Wing_editor_dialog.initialize_data(1);
+		}
 	}
 
 	Update_window = 2;  // For some strange reason, need to redraw twice for it to take.
@@ -4761,6 +4783,10 @@ void CFREDView::OnCmdBrief()
 void CFREDView::OnDisableUndo() 
 {
 	Autosave_disabled = !Autosave_disabled;
+
+	// nothing was recorded while it was off, so the backups may belong to another mission
+	if (!Autosave_disabled)
+		FREDDoc_ptr->start_undo_history();
 }
 
 void CFREDView::OnUpdateDisableUndo(CCmdUI* pCmdUI) 

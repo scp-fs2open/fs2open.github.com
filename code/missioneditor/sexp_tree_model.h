@@ -540,6 +540,14 @@ public:
 	// Compute help and mini-help text for a tree node, including any user comment
 	HelpTextResult compute_help_text(int node_index, const SCP_string& node_comment) const;
 
+	struct NumberSum {
+		int64_t total = 0;
+		int numbers = 0;
+		int left_out = 0; // arguments whose value is only known in the mission
+	};
+	// Add up the number arguments of an operator, or of the operator that the given argument belongs to
+	NumberSum sum_number_arguments(int node_index) const;
+
 	// --- Label edit validation ---
 	struct LabelEditResult {
 		bool update_node = true;
@@ -569,8 +577,6 @@ public:
 	static int get_tree_name_to_sexp_variable_index(const char* tree_name);
 	// For modify-variable operators, determine if the target variable expects OPF_NUMBER or OPF_AMBIGUOUS
 	int get_modify_variable_type(int parent) const;
-	// Count how many tree nodes reference the given variable name
-	int get_variable_count(const char* var_name) const;
 	// Count how many times a variable is used in player loadout data (Team_data)
 	static int get_loadout_variable_count(int var_index);
 	// Point every sexp node and loadout entry naming a renamed variable (old name -> new name) at its new name

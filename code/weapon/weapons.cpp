@@ -541,9 +541,10 @@ void parse_wi_flags(weapon_info *weaponp)
     }
 }
 
-void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
+void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char, int *specified_fields = nullptr)
 {
 	SCP_string buf;
+	int fields = 0;
 
 	sprintf(buf, "%sShockwave damage:", pre_char);
 	if(optional_string(buf.c_str())) {
@@ -551,6 +552,7 @@ void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
 		if (sci->damage < 0.0f)
 			sci->damage = 0.0f;
 		sci->damage_overridden = true;
+		fields |= SCI_DAMAGE;
 	}
 
 	sprintf(buf, "%sShockwave damage type:", pre_char);
@@ -558,21 +560,25 @@ void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
 		stuff_string(buf, F_NAME);
 		sci->damage_type_idx_sav = damage_type_add(buf.c_str());
 		sci->damage_type_idx = sci->damage_type_idx_sav;
+		fields |= SCI_DAMAGE_TYPE;
 	}
 
 	sprintf(buf, "%sBlast Force:", pre_char);
 	if(optional_string(buf.c_str())) {
 		stuff_float(&sci->blast);
+		fields |= SCI_BLAST;
 	}
 
 	sprintf(buf, "%sInner Radius:", pre_char);
 	if(optional_string(buf.c_str())) {
 		stuff_float(&sci->inner_rad);
+		fields |= SCI_INNER_RAD;
 	}
 
 	sprintf(buf, "%sOuter Radius:", pre_char);
 	if(optional_string(buf.c_str())) {
 		stuff_float(&sci->outer_rad);
+		fields |= SCI_OUTER_RAD;
 	}
 
 	if (sci->outer_rad < sci->inner_rad) {
@@ -583,11 +589,13 @@ void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
 	sprintf(buf, "%sShockwave Radius Multiplier over Lifetime Curve:", pre_char);
 	if (optional_string(buf.c_str())) {
 		sci->radius_curve_idx = curve_parse(" Shockwave will not use a curve.");
+		fields |= SCI_RADIUS_CURVE;
 	}
 
 	sprintf(buf, "%sShockwave Speed:", pre_char);
 	if(optional_string(buf.c_str())) {
 		stuff_float(&sci->speed);
+		fields |= SCI_SPEED;
 	}
 
 	sprintf(buf, "%sShockwave Rotation:", pre_char);
@@ -611,25 +619,33 @@ void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
 		sci->rot_angles.h = angs[2];
 
 		sci->rot_defined = true;
+		fields |= SCI_ROTATION;
 	}
 
 	sprintf(buf, "%sShockwave Rotation Is Relative To Parent:", pre_char);
 	if(optional_string(buf.c_str())) {
 		stuff_boolean(&sci->rot_parent_relative);
+		fields |= SCI_ROT_RELATIVE;
 	}
 
 	sprintf(buf, "%sShockwave Model:", pre_char);
 	if(optional_string(buf.c_str())) {
 		stuff_string(sci->pof_name, F_NAME, MAX_FILENAME_LEN);
+		fields |= SCI_MODEL;
 	}
 
 	sprintf(buf, "%sShockwave Name:", pre_char);
 	if(optional_string(buf.c_str())) {
 		stuff_string(sci->name, F_NAME, MAX_FILENAME_LEN);
+		fields |= SCI_NAME;
 	}
 
 	sprintf(buf, "%sShockwave Sound:", pre_char);
-	parse_game_sound(buf.c_str(), &sci->blast_sound_id);
+	if (parse_game_sound(buf.c_str(), &sci->blast_sound_id))
+		fields |= SCI_SOUND;
+
+	if (specified_fields != nullptr)
+		*specified_fields |= fields;
 }
 
 static SCP_vector<SCP_string> Removed_weapons;
@@ -1509,16 +1525,16 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 	parse_shockwave_info(&wip->shockwave, "$");
 
-	//Retain compatibility
+	// unspecified dinky fields are inherited again after all tables are parsed, but copy now so that
+	// the fields below are checked against something sensible
 	if(first_time)
 	{
 		wip->dinky_shockwave = wip->shockwave;
-		wip->dinky_shockwave.damage *= Dinky_shockwave_default_multiplier;
 	}
 
 	if(optional_string("$Dinky shockwave:"))
 	{
-		parse_shockwave_info(&wip->dinky_shockwave, "+");
+		parse_shockwave_info(&wip->dinky_shockwave, "+", &wip->dinky_shockwave_specified_fields);
 	}
 
 	if(optional_string("$Armor Factor:")) {
@@ -2003,7 +2019,8 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 	parse_game_sound("$ImpactSnd:", &wip->impact_snd);
 
 	//Disarmed impact sound
-	parse_game_sound("$Disarmed ImpactSnd:", &wip->disarmed_impact_snd);
+	if (parse_game_sound("$Disarmed ImpactSnd:", &wip->disarmed_impact_snd))
+		wip->disarmed_impact_snd_specified = true;
 
 	//Shield Impact sound --wookieejedi
 	parse_game_sound("$Shield ImpactSnd:", &wip->shield_impact_snd);
@@ -5337,6 +5354,11 @@ void weapon_do_post_parse()
 	weapon_post_process_entries();
 	weapon_generate_indexes_for_substitution();
 	weapon_generate_indexes_for_precedence();
+
+	// this must happen before the damage types are finalized
+	for (auto &wi : Weapon_info)
+		shockwave_create_info_inherit(&wi.dinky_shockwave, &wi.shockwave, wi.dinky_shockwave_specified_fields);
+
 	weapon_finalize_shockwave_damage_types();
 
 	Default_cmeasure_index = -1;
@@ -5372,6 +5394,9 @@ void weapon_do_post_parse()
 				wip->shield_impact_explosion_radius = 1.0f;
 			}
 		}
+
+		if (!wip->disarmed_impact_snd_specified)
+			wip->disarmed_impact_snd = wip->impact_snd;
 	}
 
 	// catch cmeasure fallback
@@ -5729,7 +5754,7 @@ void find_homing_object(object *weapon_objp, int num)
 				continue;
 
 			// Spawned weapons should never home in on their parent - even in multiplayer dogfights where they would pass the iff test below
-			if ((wp->weapon_flags[Weapon::Weapon_Flags::Spawned]) && (objp == &Objects[weapon_objp->parent]))
+			if ((wp->weapon_flags[Weapon::Weapon_Flags::Spawned]) && (weapon_objp->parent >= 0) && (objp == &Objects[weapon_objp->parent]))
 				continue; 
 
 			int homing_object_team = obj_team(objp);
@@ -6281,7 +6306,7 @@ void weapon_home(object *obj, int num, float frame_time)
 
 						if (pick_homing_point && !(wip->wi_flags[Weapon::Info_Flags::Non_subsys_homing])) {
 							// If *any* player is parent of homing missile, then use position where lock indicator is
-							if (Objects[obj->parent].flags[Object::Object_Flags::Player_ship]) {
+							if (obj->parent >= 0 && Objects[obj->parent].flags[Object::Object_Flags::Player_ship]) {
 								player* pp;
 
 								// determine the player
@@ -7594,6 +7619,7 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 	wp->turret_subsys = NULL;
 	vm_vec_zero(&wp->homing_pos);
 	wp->weapon_flags.reset();
+	wp->target_num = -1;
 	wp->target_sig = -1;
 	wp->cmeasure_ignore_list = nullptr;
 	wp->det_range = wip->det_range;
@@ -8000,11 +8026,15 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 		}
 	}
 
-	ship* parent_shipp;
-	parent_shipp = &Ships[Objects[objp->parent].instance];
+	ship* parent_shipp = nullptr;
+	if (parent_num >= 0)
+		parent_shipp = &Ships[Objects[parent_num].instance];
 	starting_sig = 0;
 
-	if ( Game_mode & GM_MULTIPLAYER ) {	 	
+	// beams have no network signature, so there are no reserved slots for their children
+	bool use_reserved_sigs = (Game_mode & GM_MULTIPLAYER) && (objp->type == OBJ_WEAPON);
+
+	if ( use_reserved_sigs ) {
 		// each child takes its slot in the range reserved when objp was created; the counter is put back after
 		starting_sig = multi_get_next_network_signature(MULTI_SIG_NON_PERMANENT);
 	}
@@ -8033,7 +8063,9 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 			spawn_count = wip->spawn_info[i].spawn_count;
 		}
 
-		spawn_count = fl2i(i2fl(spawn_count) * wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_COUNT_MULT, *wp, &wp->modular_curves_instance));
+		// beam curves have no spawn count multiplier
+		if (wp != nullptr)
+			spawn_count = fl2i(i2fl(spawn_count) * wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_COUNT_MULT, *wp, &wp->modular_curves_instance));
 
 		child_id = wip->spawn_info[i].spawn_wep_index;
 		if (child_id < 0)
@@ -8061,7 +8093,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 			// static_rand_cone reads up to three values from its seed, so neighboring children's seeds are three apart
 			// three seeds per child, past the parent's range, so on the first lap they differ from the next weapon's
 			const int child_seed = 3 * (objp->net_signature + 1 + static_cast<int>(seed_slot % 0x10000));
-			if ((Game_mode & GM_MULTIPLAYER) && (wip->spawn_signature_span > 0))
+			if (use_reserved_sigs && (wip->spawn_signature_span > 0))
 			{
 				const int wrapped_slot = static_cast<int>(child_slot % wip->spawn_signature_span);
 				const auto child_signature = multi_non_permanent_signature_after(objp->net_signature, 1 + wrapped_slot);
@@ -8102,9 +8134,9 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 				memset(&fire_info, 0, sizeof(beam_fire_info));
 
 				fire_info.accuracy = 0.000001f;		// this will guarantee a hit
-				fire_info.shooter = &Objects[parent_num];
+				fire_info.shooter = (parent_num >= 0) ? &Objects[parent_num] : nullptr;
 				fire_info.turret = NULL;
-				if (child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target] && weapon_has_homing_object(wp))
+				if (child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target] && wp != nullptr && weapon_has_homing_object(wp))
 					fire_info.target = wp->homing_object;
 				else
 					fire_info.target =  nullptr;
@@ -8113,7 +8145,10 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 				fire_info.bfi_flags |= BFIF_FLOATING_BEAM | BFIF_TARGETING_COORDS;
 				fire_info.starting_pos = *opos;
 				fire_info.beam_info_index = child_id;
-				fire_info.team = static_cast<char>(obj_team(&Objects[parent_num]));
+				if (parent_num >= 0)
+					fire_info.team = static_cast<char>(obj_team(&Objects[parent_num]));
+				else
+					fire_info.team = (wp != nullptr) ? static_cast<char>(wp->team) : bp->team;
 				fire_info.fire_method = BFM_SPAWNED;
 				fire_info.burst_index = j;
 				// we would normally accumulate this per burst rotation, which we can't do
@@ -8124,10 +8159,10 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 				beam_fire(&fire_info);
 			} else {
 				vm_vector_2_matrix_norm(&orient, &tvec, &objp->orient.vec.uvec, &objp->orient.vec.rvec);
-				weapon_objnum = weapon_create(&pos, &orient, child_id, parent_num, -1, wp->weapon_flags[Weapon::Weapon_Flags::Locked_when_fired], true);
+				weapon_objnum = weapon_create(&pos, &orient, child_id, parent_num, -1, wp != nullptr && wp->weapon_flags[Weapon::Weapon_Flags::Locked_when_fired], true);
 
 				//if the child inherits parent target, do it only if the parent weapon was locked to begin with
-				if ((child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target]) && (weapon_has_homing_object(wp)))
+				if ((child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target]) && wp != nullptr && (weapon_has_homing_object(wp)))
 				{
 					//Deal with swarm weapons
 					if (wp->swarm_info_ptr != nullptr) {
@@ -8150,7 +8185,10 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 					float child_factor = child_wip->lifetime_variation_factor_when_child;
 
 					Weapons[Objects[weapon_objnum].instance].lifeleft *= std::max(0.01f, rand_val*(child_factor*2.0f) + (1.0f - child_factor));
-					if (child_wip->wi_flags[Weapon::Info_Flags::Remote]) {
+					// set after weapon_create(), so the On Weapon Created hook sees the default team, and any team the hook sets is overwritten
+					if (parent_num < 0)
+						Weapons[Objects[weapon_objnum].instance].team = (wp != nullptr) ? wp->team : bp->team;
+					if (child_wip->wi_flags[Weapon::Info_Flags::Remote] && parent_shipp != nullptr) {
 						parent_shipp->weapons.detonate_weapon_time = timestamp((int)(DEFAULT_REMOTE_DETONATE_TRIGGER_WAIT * 1000));
 						parent_shipp->weapons.remote_detonaters_active++;
 					}
@@ -8164,7 +8202,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 	}
 
 	// in multiplayer, reset the next network signature to the one that was saved.
-	if ( Game_mode & GM_MULTIPLAYER ){ 
+	if ( use_reserved_sigs ){
 		multi_set_network_signature( starting_sig, MULTI_SIG_NON_PERMANENT );
 	} 
 }
@@ -8489,14 +8527,17 @@ void weapon_area_apply_blast(const vec3d * /*force_apply_pos*/, object *objp, co
  * @param sci		Shockwave info
  * @param pos		World pos of explosion center
  * @param impacted_obj	Object pointer to ship that weapon impacted on (can be NULL)
+ * @param regular_damage_to_huge	Whether huge ships take the regular shockwave's damage rather than sci's
  */
-void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, const vec3d *pos, const object *impacted_obj)
+void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, const vec3d *pos, const object *impacted_obj, bool regular_damage_to_huge)
 {
 	weapon_info	*wip;
 	object		*objp;
 	float			damage, blast;
 
 	wip = &Weapon_info[Weapons[wobjp->instance].weapon_info_index];	
+
+	int damage_type_idx = The_mission.ai_profile()->flags[AI::Profile_Flags::Consistent_dinky_shockwaves] ? sci->damage_type_idx : wip->shockwave.damage_type_idx;
 
 	// only blast ships and asteroids
 	// And (some) weapons
@@ -8521,7 +8562,11 @@ void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, cons
 			continue;
 		}
 
-		if ( weapon_area_calc_damage(objp, pos, sci->inner_rad, sci->outer_rad, sci->blast, sci->damage, &blast, &damage, sci->outer_rad) == -1 ){
+		float max_damage = sci->damage;
+		if (regular_damage_to_huge && objp->type == OBJ_SHIP && Ship_info[Ships[objp->instance].ship_info_index].is_huge_ship())
+			max_damage = wip->shockwave.damage;
+
+		if ( weapon_area_calc_damage(objp, pos, sci->inner_rad, sci->outer_rad, sci->blast, max_damage, &blast, &damage, sci->outer_rad) == -1 ){
 			continue;
 		}
 
@@ -8552,7 +8597,7 @@ void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, cons
 				}
 			}
 
-			ship_apply_global_damage(objp, wobjp, pos, damage, wip->shockwave.damage_type_idx);
+			ship_apply_global_damage(objp, wobjp, pos, damage, damage_type_idx);
 			weapon_area_apply_blast(nullptr, objp, pos, blast, false);
 			break;
 			}
@@ -8564,7 +8609,7 @@ void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, cons
 		
 			target_wip = &Weapon_info[Weapons[objp->instance].weapon_info_index];
 			if (target_wip->armor_type_idx >= 0)
-				damage = Armor_types[target_wip->armor_type_idx].GetDamage(damage, wip->shockwave.damage_type_idx, 1.0f, false);
+				damage = Armor_types[target_wip->armor_type_idx].GetDamage(damage, damage_type_idx, 1.0f, false);
 
 			weapon* wp = &Weapons[wobjp->instance];
 			weapon* target_wp = &Weapons[objp->instance];
@@ -8601,44 +8646,59 @@ void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, cons
 //1: weapon is destroyed before arm time
 //2: weapon is destroyed before arm distance from ship
 //3: weapon is outside arm radius from target ship
+
+// retail beams detonated a bomb at full strength, so a beam kill only counts with one of the flags
+static bool weapon_shot_down(const weapon *wp)
+{
+	if (!wp->weapon_flags[Weapon::Weapon_Flags::Destroyed_by_weapon])
+		return false;
+
+	return The_mission.ai_profile()->flags[AI::Profile_Flags::Consistent_dinky_shockwaves]
+		|| The_mission.ai_profile()->flags[AI::Profile_Flags::Era_beam_kills_count_as_shot_down]
+		|| !wp->weapon_flags[Weapon::Weapon_Flags::Destroyed_by_beam];
+}
+
+static bool weapon_failed_to_arm(weapon *wp, bool hit_target)
+{
+	weapon_info *wip = &Weapon_info[wp->weapon_info_index];
+	object *wobj = &Objects[wp->objnum];
+	object *pobj = nullptr;
+
+	if (wobj->parent > -1)
+		pobj = &Objects[wobj->parent];
+
+	if (((wip->arm_time) && ((Missiontime - wp->creation_time) < wip->arm_time))
+		|| ((wip->arm_dist) && (pobj != nullptr && pobj->type != OBJ_NONE && (vm_vec_dist(&wobj->pos, &pobj->pos) < wip->arm_dist))))
+	{
+		return true;
+	}
+
+	if (wip->arm_radius && (!hit_target))
+	{
+		if (!weapon_has_homing_object(wp))
+			return true;
+		if (IS_VEC_NULL(&wp->homing_pos) || vm_vec_dist(&wobj->pos, &wp->homing_pos) > wip->arm_radius)
+			return true;
+	}
+
+	return false;
+}
+
 bool weapon_armed(weapon *wp, bool hit_target)
 {
-	Assert(wp != NULL);
+	Assert(wp != nullptr);
 
 	weapon_info *wip = &Weapon_info[wp->weapon_info_index];
 
-	if((wp->weapon_flags[Weapon::Weapon_Flags::Destroyed_by_weapon])
-		&& !wip->arm_time
-		&& wip->arm_dist == 0.0f
-		&& wip->arm_radius == 0.0f)
+	// without the flag, a shot-down weapon that has any arm parameter is only checked against those
+	if (weapon_shot_down(wp)
+		&& (The_mission.ai_profile()->flags[AI::Profile_Flags::Consistent_dinky_shockwaves]
+			|| (!wip->arm_time && wip->arm_dist == 0.0f && wip->arm_radius == 0.0f)))
 	{
 		return false;
 	}
-	else
-	{
-		object *wobj = &Objects[wp->objnum];
-		object *pobj;
 
-		if(wobj->parent > -1) {
-			pobj = &Objects[wobj->parent];
-		} else {
-			pobj = NULL;
-		}
-
-		if(		((wip->arm_time) && ((Missiontime - wp->creation_time) < wip->arm_time))
-			|| ((wip->arm_dist) && (pobj != NULL && pobj->type != OBJ_NONE && (vm_vec_dist(&wobj->pos, &pobj->pos) < wip->arm_dist))))
-		{
-			return false;
-		}
-		if(wip->arm_radius && (!hit_target)) {
-			if(!weapon_has_homing_object(wp))
-				return false;
-			if(IS_VEC_NULL(&wp->homing_pos) || vm_vec_dist(&wobj->pos, &wp->homing_pos) > wip->arm_radius)
-				return false;
-		}
-	}
-
-	return true;
+	return !weapon_failed_to_arm(wp, hit_target);
 }
 
 static std::unique_ptr<EffectHost> weapon_hit_make_effect_host(const object* weapon_obj, const object* impacted_obj, int impacted_submodel, const vec3d* hitpos, const vec3d* local_hitpos) {
@@ -8690,7 +8750,7 @@ void process_conditional_impact(
 		float damage_hits_fraction = entry.damage / entry.health;
 		for (const auto& ci : conditional_impact_it->second) {
 			if (((!armed_weapon) == ci.dinky)
-				&& (!ci.disable_if_player_parent || (&Objects[weapon_objp->parent] != Player_obj))
+				&& (!ci.disable_if_player_parent || weapon_objp->parent < 0 || (&Objects[weapon_objp->parent] != Player_obj))
 				&& ((entry.hit_type != HitType::HULL || !subsys_hit) || !ci.disable_on_subsys_passthrough)
 				&& health_fraction >= ci.min_health_threshold.next()
 				&& health_fraction <= ci.max_health_threshold.next()
@@ -8957,17 +9017,41 @@ bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, 
 		weapon_hit_do_sound(impacted_obj, wip, hitpos, armed_weapon, quadrant);
 	}
 
+	bool consistent_dinky = The_mission.ai_profile()->flags[AI::Profile_Flags::Consistent_dinky_shockwaves];
+	bool shot_down = weapon_shot_down(wp);
+
+	//Which shockwave?
+	const shockwave_create_info *sci = &wip->shockwave;
+	shockwave_create_info dinky_sci;
+	bool regular_damage_to_huge = false;
+	if(!armed_weapon) {
+		dinky_sci = wip->dinky_shockwave;
+		sci = &dinky_sci;
+
+		if (!dinky_sci.damage_overridden) {
+			bool only_shot_down = shot_down && !weapon_failed_to_arm(wp, hit_target);
+
+			// retail did not reduce the damage of a shot-down weapon that has no shockwave
+			if (consistent_dinky || !only_shot_down || dinky_sci.speed > 0.0f
+				|| The_mission.ai_profile()->flags[AI::Profile_Flags::Era_reduce_shot_down_area_effects])
+				dinky_sci.damage = wip->shockwave.damage * The_mission.ai_profile()->dinky_shockwave_multiplier;
+			else
+				dinky_sci.damage = wip->shockwave.damage;
+
+			regular_damage_to_huge = consistent_dinky && only_shot_down;
+		}
+	}
+
 	//Set shockwaves flag
 	int sw_flag = SW_WEAPON;
 
-	if ( ((impacted_obj) && (impacted_obj->type == OBJ_WEAPON)) || (Weapons[num].weapon_flags[Weapon::Weapon_Flags::Destroyed_by_weapon])) {
+	// with the flag, SW_WEAPON_KILL means huge ships take the regular shockwave's damage;
+	// without it, they take four times this shockwave's damage
+	if (consistent_dinky) {
+		if (regular_damage_to_huge)
+			sw_flag |= SW_WEAPON_KILL;
+	} else if (shot_down) {
 		sw_flag |= SW_WEAPON_KILL;
-	}
-
-	//Which shockwave?
-	shockwave_create_info *sci = &wip->shockwave;
-	if(!armed_weapon) {
-		sci = &wip->dinky_shockwave;
 	}
 
 	// check if this is an area effect weapon (i.e. has a blast radius)
@@ -8977,7 +9061,7 @@ bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, 
 			shockwave_create(OBJ_INDEX(weapon_obj), hitpos, sci, sw_flag, -1);
 		}
 		else {
-			weapon_do_area_effect(weapon_obj, sci, hitpos, impacted_obj);
+			weapon_do_area_effect(weapon_obj, sci, hitpos, impacted_obj, regular_damage_to_huge);
 		}
 	}
 
@@ -9540,7 +9624,8 @@ void weapon_unpause_sounds()
 }
 
 void shield_impact_explosion(const vec3d& hitpos, const vec3d& hitdir, const object *objp, const object *weapon_objp, float radius, particle::ParticleEffectHandle handle) {
-	matrix localorient = objp->orient * weapon_objp->orient;
+	matrix objp_orient_transpose;
+	matrix localorient = weapon_objp->orient * *vm_copy_transpose(&objp_orient_transpose, &objp->orient);
 	vec3d hitdir_global;
 	vm_vec_unrotate(&hitdir_global, &hitdir, &objp->orient);
 
@@ -10189,6 +10274,7 @@ void weapon_info::reset()
 
 	shockwave_create_info_init(&this->shockwave);
 	shockwave_create_info_init(&this->dinky_shockwave);
+	this->dinky_shockwave_specified_fields = 0;
 
 	this->arm_time = 0;
 	this->arm_dist = 0.0f;
@@ -10301,6 +10387,7 @@ void weapon_info::reset()
 	this->cockpit_launch_snd = gamesnd_id();
 	this->impact_snd = gamesnd_id();
 	this->disarmed_impact_snd = gamesnd_id();
+	this->disarmed_impact_snd_specified = false;
 	this->shield_impact_snd = gamesnd_id();
 	this->flyby_snd = gamesnd_id();
 

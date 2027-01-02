@@ -788,6 +788,22 @@ namespace joystick
 		return val;
 	}
 
+	void Joystick::resetDownCounts()
+	{
+		for (auto &button : _button) {
+			button.DownCount = 0;
+		}
+
+		for (auto &button : _axisButton) {
+			button.DownCount = 0;
+		}
+
+		for (auto &hat : _hat) {
+			std::fill(std::begin(hat.DownCount4), std::end(hat.DownCount4), 0);
+			std::fill(std::begin(hat.DownCount8), std::end(hat.DownCount8), 0);
+		}
+	}
+
 	float Joystick::getHatDownTime(int index, HatPosition pos, bool ext) const
 	{
 		Assertion(index >= 0 && index < numHats(), "Invalid index %d!", index);
@@ -1539,6 +1555,15 @@ int joy_down_count(const CC_bind &bind, int reset_count)
 int joy_down(const CC_bind &bind)
 {
 	return joy_down_time(bind) > 0.0f;
+}
+
+void joy_flush()
+{
+	for (auto stick : pJoystick) {
+		if (stick != nullptr) {
+			stick->resetDownCounts();
+		}
+	}
 }
 
 bool joy_present(short cid) {

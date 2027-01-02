@@ -24,6 +24,9 @@ struct vec3d;
 #define EMP_DEFAULT_INTENSITY					(300.0f)
 #define EMP_DEFAULT_TIME						(10.0f)
 
+// for keeping track of messed up text
+#define EMP_WACKY_TEXT_LEN		256
+
 // for identifying specific text gauges when messing text up
 #define NUM_TEXT_STAMPS			36
 #define EG_NULL					-1				// meaning, always make the string empty
@@ -102,8 +105,8 @@ void emp_process_local();
 // randomly say yes or no to a gauge, if emp is not active, always say yes
 int emp_should_blit_gauge();
 
-// emp hud string
-void emp_hud_string(int x, int y, int gauge_id, const char *str, size_t len, int resize_mode, float scale = 1.0f);
+// apply any EMP effect to a HUD string and its coords; returns the string to draw, which will be either str or buf
+const char *emp_alter_hud_string(int *x, int *y, int gauge_id, const char *str, size_t len, char (&buf)[EMP_WACKY_TEXT_LEN]);
 
 // throw some jitter into HUD x and y coords
 void emp_hud_jitter(int *x, int *y);

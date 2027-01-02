@@ -987,25 +987,20 @@ void HudGauge::renderString(int x, int y, int gauge_id, const char *str, size_t 
 		resize = HC_resize_mode;
 	}
 
-
+	// do this only once so that the text and its shadow match
+	char emp_buf[EMP_WACKY_TEXT_LEN] = "";
 	if ( gauge_id > -2 ) {
-		if (HUD_shadows) {
-			color cur = gr_screen.current_color;
-			gr_set_color_fast(&Color_black);
-			emp_hud_string(x + nx + 1, y + ny + 1, gauge_id, str, len, resize, scale);
-			gr_set_color_fast(&cur);
-		}
-		emp_hud_string(x + nx, y + ny, gauge_id, str, len, resize, scale);
-	} else {
-		if (HUD_shadows) {
-			color cur = gr_screen.current_color;
-			gr_set_color_fast(&Color_black);
-			gr_string(x + nx + 1, y + ny + 1, str, resize, scale, len);
-			gr_set_color_fast(&cur);
-		}
-		gr_string(x + nx, y + ny, str, resize, scale, len);
+		str = emp_alter_hud_string(&x, &y, gauge_id, str, len, emp_buf);
 	}
 
+	if (HUD_shadows) {
+		color cur = gr_screen.current_color;
+		gr_set_color_fast(&Color_black);
+		gr_string(x + nx + 1, y + ny + 1, str, resize, scale, len);
+		gr_set_color_fast(&cur);
+	}
+
+	gr_string(x + nx, y + ny, str, resize, scale, len);
 	gr_reset_screen_scale();
 }
 
@@ -1084,16 +1079,20 @@ void HudGauge::renderBitmapColor(int frame, int x, int y, float scale, bool conf
 	gr_reset_screen_scale();
 }
 
-void HudGauge::renderBitmap(int x, int y, float scale, bool config) const
+void HudGauge::renderBitmap(int x, int y, float scale, bool config, bool use_original_size) const
 {
-	int nx = 0, ny = 0;
-
 	if( !emp_should_blit_gauge() ) {
 		return;
 	}
 
 	emp_hud_jitter(&x, &y);
-	
+
+	renderBitmapRaw(x, y, scale, config, use_original_size);
+}
+
+void HudGauge::renderBitmapRaw(int x, int y, float scale, bool config, bool use_original_size) const
+{
+	int nx = 0, ny = 0;
 	int resize = GR_RESIZE_FULL;
 
 	if (!config) {
@@ -1115,7 +1114,7 @@ void HudGauge::renderBitmap(int x, int y, float scale, bool config) const
 		resize = HC_resize_mode;
 	}
 	
-	gr_aabitmap(x + nx, y + ny, resize, false, scale);
+	gr_aabitmap(x + nx, y + ny, resize, false, scale, use_original_size);
 
 	gr_reset_screen_scale();
 }
@@ -1129,14 +1128,18 @@ void HudGauge::renderBitmap(int frame, int x, int y, float scale, bool config) c
 // Note that w, h, sx, and sy whould be unscaled values!
 void HudGauge::renderBitmapEx(int frame, int x, int y, int w, int h, int sx, int sy, float scale, bool config) const
 {
-	int nx = 0, ny = 0; 
-	
 	if( !emp_should_blit_gauge() ) { 
 		return;
 	}
 
 	emp_hud_jitter(&x, &y); 
 
+	renderBitmapExRaw(frame, x, y, w, h, sx, sy, scale, config);
+}
+
+void HudGauge::renderBitmapExRaw(int frame, int x, int y, int w, int h, int sx, int sy, float scale, bool config) const
+{
+	int nx = 0, ny = 0;
 	int resize = GR_RESIZE_FULL;
 
 	gr_set_bitmap(frame);
@@ -3608,6 +3611,10 @@ void hud_gauge_popup_start(int gauge_index, int time)
 		return;
 	}
 
+	if (Player_ship == nullptr) {
+		return;
+	}
+
 	size_t num_gauges, i;
 
 	if(!Ship_info[Player_ship->ship_info_index].hud_gauges.empty()) {
@@ -3636,6 +3643,10 @@ void hud_gauge_start_flash(int gauge_index)
 	Assert(gauge_index >=0 && gauge_index < NUM_HUD_GAUGES);
 
 	size_t num_gauges, i; 
+
+	if (Player_ship == nullptr) {
+		return;
+	}
 
 	HUD_gauge_flash_duration[gauge_index] = timestamp(HUD_GAUGE_FLASH_DURATION);
 	HUD_gauge_flash_next[gauge_index] = 1;
