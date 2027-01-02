@@ -1050,6 +1050,7 @@ sexp_variable Block_variables[MAX_SEXP_VARIABLES];			// used for compatibility w
 int Num_special_expl_blocks;
 
 SCP_vector<int> Current_sexp_operator;
+static uint64_t Current_sexp_call = 0;
 
 // for sexp_fade
 static int Fade_out_r = 0;
@@ -4568,6 +4569,10 @@ void get_sexp_text_for_variable(char *text, int sexp_var_index)
 void do_preload_for_arguments(void (*preloader)(const char *), int arg_node, int arg_handler_node)
 {
 	if (arg_node < 0)
+		return;
+
+	// during a mission this SEXP comes from a script and runs right away, and reading a container here could take an entry
+	if ((Game_mode & GM_IN_MISSION) && Sexp_nodes[arg_node].subtype == SEXP_ATOM_CONTAINER_DATA)
 		return;
 
 	// we have a special argument
@@ -14520,7 +14525,6 @@ static bool eval_number_or_name(int node, int &num, const char *&name, bool &is_
 	num = -1;
 	is_nan = is_nan_forever = false;
 
-	// only get the text once, because a container modifier can pick another entry each time
 	name = CTEXT(node);
 
 	// CAR() of a container data node is the container modifier
@@ -28591,6 +28595,11 @@ void add_to_event_log_buffer(int node, int op_num, int result)
 	Current_event_log_buffer->push_back(std::move(tmp));
 }
 
+uint64_t get_current_sexp_call()
+{
+	return Current_sexp_call;
+}
+
 /**
  * High-level sexpression evaluator
  */
@@ -28649,8 +28658,11 @@ int eval_sexp(int cur_node, int referenced_node)
 
 		op_num = get_operator_const(cur_node);
 		// add the op_num to the stack if it is an actual operator rather than a number
+		const uint64_t outer_call = Current_sexp_call;
 		if (op_num) {
+			static uint64_t calls_so_far = 0;
 			Current_sexp_operator.push_back(op_num); 
+			Current_sexp_call = ++calls_so_far;
 		}
 		switch ( op_num ) {
 		// arithmetic operators will always return just their value
@@ -30531,7 +30543,7 @@ int eval_sexp(int cur_node, int referenced_node)
 				break;
 
 			case OP_GET_SUPERNOVA_STAGE:
-				return sexp_get_supernova_stage(node);
+				sexp_val = sexp_get_supernova_stage(node);
 				break;
 
 			case OP_OVERRIDE_MOTION_DEBRIS:
@@ -31191,6 +31203,7 @@ int eval_sexp(int cur_node, int referenced_node)
 
 		Assert(!Current_sexp_operator.empty()); 
 		Current_sexp_operator.pop_back();
+		Current_sexp_call = outer_call;
 
 		Assertion(sexp_val != UNINITIALIZED, "SEXP %s didn't return a value!", CTEXT(cur_node));
 

@@ -1361,6 +1361,7 @@ struct sexp_cached_data
 	int other_index = -1;					// could be an IFF, a wing, a goal, or other index
 	// jg18 - used to store result from sexp_container_CTEXT()
 	char container_CTEXT_result[TOKEN_LENGTH] = "";
+	uint64_t container_CTEXT_call = 0;		// the operator call that the result belongs to
 
 	sexp_cached_data() = default;
 
@@ -1375,12 +1376,6 @@ struct sexp_cached_data
 	sexp_cached_data(int _sexp_node_data_type, int _numeric_literal, int _ship_registry_index)
 		: sexp_node_data_type(_sexp_node_data_type), numeric_literal(_numeric_literal), ship_registry_index(_ship_registry_index)
 	{}
-
-	sexp_cached_data(int _sexp_node_data_type, const SCP_string &_container_CTEXT_result)
-		: sexp_node_data_type(_sexp_node_data_type)
-	{
-		update_container_CTEXT_result(_container_CTEXT_result);
-	}
 
 	void update_container_CTEXT_result(const SCP_string &_container_CTEXT_result)
 	{
@@ -1486,6 +1481,11 @@ extern bool Assume_event_is_current;
 extern int Sexp_clipboard;  // used by Fred
 
 extern SCP_vector<int> Current_sexp_operator;
+
+/**
+ * @brief Gets a number for the operator call that is being evaluated. It's different for each call, and 0 if there is none.
+ */
+uint64_t get_current_sexp_call();
 
 
 // event log stuff
