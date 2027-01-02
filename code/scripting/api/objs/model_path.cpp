@@ -8,19 +8,19 @@ namespace scripting {
 namespace api {
 
 struct model_path_point_h {
-	const model_path_h* parent = nullptr;
+	ship_subsys_h subsys;
 
 	vec3d point{};
 	float radius = -1.0f;
 
 	model_path_point_h() = default;
 
-	model_path_point_h(const model_path_h* _parent, const vec3d& _point, float _radius)
-	    : parent(_parent), point(_point), radius(_radius)
+	model_path_point_h(const ship_subsys_h& _subsys, const vec3d& _point, float _radius)
+	    : subsys(_subsys), point(_point), radius(_radius)
 	{
 	}
 
-	bool isValid() const { return parent != nullptr && radius > 0.0f; }
+	bool isValid() const { return subsys.isValid() && radius > 0.0f; }
 };
 
 ADE_OBJ(l_ModelPathPoint, model_path_point_h, "modelpathpoint", "Point in a model path");
@@ -37,7 +37,7 @@ ADE_VIRTVAR(Position, l_ModelPathPoint, "vector", "The current, global position 
 	}
 
 	// A submodel is only valid if the object is a ship so this is safe
-	auto objp  = p->parent->subsys.objh.objp();
+	auto objp  = p->subsys.objh.objp();
 	auto shipp = &Ships[objp->instance];
 
 	auto pmi = model_get_instance(shipp->model_instance_num);
@@ -114,7 +114,7 @@ ADE_INDEXER(l_ModelPath, "number", "Returns the point in the path with the speci
 
 	auto& vert = p->verts[idx];
 
-	return ade_set_args(L, "o", l_ModelPathPoint.Set(model_path_point_h(p, vert.pos, vert.radius)));
+	return ade_set_args(L, "o", l_ModelPathPoint.Set(model_path_point_h(p->subsys, vert.pos, vert.radius)));
 }
 
 ADE_VIRTVAR(Name, l_ModelPath, nullptr, "The name of this model path", "string",
