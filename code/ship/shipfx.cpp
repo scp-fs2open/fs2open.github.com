@@ -1703,12 +1703,13 @@ void shipfx_large_blowup_init(ship *shipp)
 
 void shipfx_debris_limit_speed(const debris *db, const ship *shipp)
 {
-	if(db == NULL || shipp == NULL)
+	if (db == nullptr || db->ship_info_index < 0)
 		return;
 
-	object *ship_objp = &Objects[shipp->objnum];
+	// a script can make debris from a ship class, without a ship
+	const matrix *orient = (shipp != nullptr) ? &Objects[shipp->objnum].orient : &Objects[db->objnum].orient;
 	physics_info *pi = &Objects[db->objnum].phys_info;
-	ship_info *sip = &Ship_info[shipp->ship_info_index];
+	ship_info *sip = &Ship_info[db->ship_info_index];
 
 	float curspeed = vm_vec_mag(&pi->vel);
 	if(sip->debris_min_speed >= 0.0f && sip->debris_max_speed >= 0.0f)
@@ -1721,7 +1722,7 @@ void shipfx_debris_limit_speed(const debris *db, const ship *shipp)
 		}
 		else
 		{
-			vm_vec_copy_scale(&pi->vel, &ship_objp->orient.vec.fvec, debris_speed);
+			vm_vec_copy_scale(&pi->vel, &orient->vec.fvec, debris_speed);
 		}
 	}
 	else if(sip->debris_min_speed >= 0.0f)
@@ -1735,7 +1736,7 @@ void shipfx_debris_limit_speed(const debris *db, const ship *shipp)
 			}
 			else
 			{
-				vm_vec_copy_scale(&pi->vel, &ship_objp->orient.vec.fvec, sip->debris_min_speed);
+				vm_vec_copy_scale(&pi->vel, &orient->vec.fvec, sip->debris_min_speed);
 			}
 		}
 	}
@@ -1750,7 +1751,7 @@ void shipfx_debris_limit_speed(const debris *db, const ship *shipp)
 			}
 			else
 			{
-				vm_vec_copy_scale(&pi->vel, &ship_objp->orient.vec.fvec, sip->debris_max_speed);
+				vm_vec_copy_scale(&pi->vel, &orient->vec.fvec, sip->debris_max_speed);
 			}
 		}
 	}
@@ -1767,7 +1768,7 @@ void shipfx_debris_limit_speed(const debris *db, const ship *shipp)
 		}
 		else
 		{
-			vm_vec_copy_scale(&pi->rotvel, &ship_objp->orient.vec.uvec, debris_rotspeed);
+			vm_vec_copy_scale(&pi->rotvel, &orient->vec.uvec, debris_rotspeed);
 		}
 	}
 	else if(sip->debris_min_rotspeed >= 0.0f)
@@ -1781,7 +1782,7 @@ void shipfx_debris_limit_speed(const debris *db, const ship *shipp)
 			}
 			else
 			{
-				vm_vec_copy_scale(&pi->rotvel, &ship_objp->orient.vec.uvec, sip->debris_min_rotspeed);
+				vm_vec_copy_scale(&pi->rotvel, &orient->vec.uvec, sip->debris_min_rotspeed);
 			}
 		}
 	}
@@ -1797,7 +1798,7 @@ void shipfx_debris_limit_speed(const debris *db, const ship *shipp)
 			}
 			else
 			{
-				vm_vec_copy_scale(&pi->rotvel, &ship_objp->orient.vec.uvec, sip->debris_max_rotspeed);
+				vm_vec_copy_scale(&pi->rotvel, &orient->vec.uvec, sip->debris_max_rotspeed);
 			}
 		}
 	}

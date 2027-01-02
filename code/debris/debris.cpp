@@ -856,8 +856,8 @@ void debris_create_set_velocity(const debris *db, const ship *source_shipp, cons
 
 	// blow out his reverse thrusters. Or drag, same thing.
 	pi->rotdamp = 10000.0f;
-	if (source_shipp != nullptr) {
-		pi->gravity_const = Ship_info[source_shipp->ship_info_index].debris_gravity_const;
+	if (db->ship_info_index >= 0) {
+		pi->gravity_const = Ship_info[db->ship_info_index].debris_gravity_const;
 	} else {
 		pi->gravity_const = 1.0f;
 	}
