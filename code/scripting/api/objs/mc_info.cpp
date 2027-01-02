@@ -134,7 +134,9 @@ ADE_FUNC(getCollisionNormal, l_ColInfo, "[boolean local]", "The collision normal
 		{
 			vec3d normal;
 
-			if (collide->model_instance_num >= 0)
+			// the instance is gone if a script kept this information longer than the object
+			if (model_instance_exists(collide->model_instance_num) &&
+				model_get_instance(collide->model_instance_num)->model_num == collide->model_num)
 			{
 				auto pmi = model_get_instance(collide->model_instance_num);
 				auto pm = model_get(pmi->model_num);
