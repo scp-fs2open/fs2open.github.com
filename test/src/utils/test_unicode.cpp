@@ -1,6 +1,7 @@
 
 #include "globalincs/pstypes.h"
 #include "mod_table/mod_table.h"
+#include "parse/parselo.h"
 #include "utils/unicode.h"
 
 #include <gtest/gtest.h>
@@ -94,4 +95,32 @@ TEST_F(UnicodeTruncationTest, truncate_copy_array_uses_size_minus_one)
 	Unicode_text_mode = false;
 	EXPECT_TRUE(SCP_truncate_copy(dest, "ab\xC3\xA9"));
 	EXPECT_STREQ(dest, "ab\xC3");
+}
+
+TEST(Unicode, windows1252_to_utf8)
+{
+	EXPECT_EQ(unicode::windows1252_to_utf8(""), "");
+	EXPECT_EQ(unicode::windows1252_to_utf8("plain ~\x7F"), "plain ~\x7F");
+
+	// same as ISO-8859-1
+	EXPECT_EQ(unicode::windows1252_to_utf8("\xA0\xE9\xFF"), "\xC2\xA0\xC3\xA9\xC3\xBF");
+
+	// differs from ISO-8859-1
+	EXPECT_EQ(unicode::windows1252_to_utf8("le N\x9Cud"), "le N\xC5\x93ud");
+	EXPECT_EQ(unicode::windows1252_to_utf8("\x80\x85\x92\x9F"), "\xE2\x82\xAC\xE2\x80\xA6\xE2\x80\x99\xC5\xB8");
+
+	// undefined in Windows-1252
+	EXPECT_EQ(unicode::windows1252_to_utf8("\x81"), "\xC2\x81");
+}
+
+TEST(Unicode, coerce_to_utf8)
+{
+	SCP_string buffer;
+
+	coerce_to_utf8(buffer, "vers le N\x9Cud");
+	EXPECT_EQ(buffer, "vers le N\xC5\x93ud");
+
+	// already UTF-8
+	coerce_to_utf8(buffer, "vers le N\xC5\x93ud");
+	EXPECT_EQ(buffer, "vers le N\xC5\x93ud");
 }

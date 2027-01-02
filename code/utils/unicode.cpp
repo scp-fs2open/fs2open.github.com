@@ -270,4 +270,30 @@ bool convert_encoding(SCP_string& buffer, const char* src, Encoding encoding_src
 
 	return false;
 }
+
+SCP_string windows1252_to_utf8(const char* src)
+{
+	// Only 0x80-0x9F differ from ISO-8859-1. The five undefined bytes map to the control characters of the same value.
+	// SDL's built-in iconv does not support this encoding.
+	static const uint16_t high_control_range[32] =
+	{
+		0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+		0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+		0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+		0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178
+	};
+
+	SCP_string result;
+	result.reserve(strlen(src));
+
+	for (; *src != '\0'; ++src)
+	{
+		auto ch = static_cast<unsigned char>(*src);
+		uint32_t cp = (ch >= 0x80 && ch <= 0x9F) ? high_control_range[ch - 0x80] : ch;
+		utf8::append(cp, std::back_inserter(result));
+	}
+
+	return result;
+}
+
 }

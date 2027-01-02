@@ -201,4 +201,9 @@ enum class Encoding { Encoding_current, Encoding_utf8, Encoding_iso8859_1 };
 bool string_is_ascii_only(const char* str, size_t len);
 const char* get_encoding_string(Encoding encoding);
 bool convert_encoding(SCP_string& buffer, const char* src, Encoding encoding_src, Encoding encoding_dest = Encoding::Encoding_current);
+
+/**
+ * @brief Converts Windows-1252 text, which is a superset of printable ISO-8859-1, to UTF-8
+ */
+SCP_string windows1252_to_utf8(const char* src);
 }
