@@ -2564,28 +2564,14 @@ void read_raw_file_text(const char *filename, int mode, char *raw_text)
 						filename);
 				}
 
-				// SDL2 has iconv functionality so we use that to convert from Latin1 to UTF-8
+				SCP_string buffer = unicode::windows1252_to_utf8(raw_text);
 
-				// We need the raw_text as fallback so we first need to copy the current
-				SCP_string input_str = raw_text;
-
-				SCP_string buffer;
-				bool success = unicode::convert_encoding(buffer, raw_text, unicode::Encoding::Encoding_iso8859_1, unicode::Encoding::Encoding_utf8);
-
-				if (Parse_text_size < buffer.length()) {
+				// Parse_text_size includes the null terminator
+				if (Parse_text_size <= buffer.length()) {
 					allocate_parse_text(buffer.length());
 				}
 
-				if (success) {
-					strncpy(Parse_text_raw, buffer.c_str(), buffer.length());
-				}
-				else {
-					Warning(LOCATION, "File reencoding failed!\n"
-						"You will probably encounter encoding issues.");
-
-					// Copy the original data back to the mission text pointer so that we don't loose any data here
-					strcpy(Parse_text_raw, input_str.c_str());
-				}
+				strcpy(Parse_text_raw, buffer.c_str());
 			} else {
 				Warning(LOCATION, "Found invalid UTF-8 encoding in file %s at position " PTRDIFF_T_ARG "!\n"
 					"This may cause parsing errors and should be fixed!", filename, invalid - raw_text);
@@ -2615,7 +2601,7 @@ void coerce_to_utf8(SCP_string &buffer, const char *str)
 	// we can convert it
 	if (isLatin1)
 	{
-		unicode::convert_encoding(buffer, str, unicode::Encoding::Encoding_iso8859_1, unicode::Encoding::Encoding_utf8);
+		buffer = unicode::windows1252_to_utf8(str);
 		return;
 	}
 
