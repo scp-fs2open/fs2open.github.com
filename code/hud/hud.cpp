@@ -1541,7 +1541,6 @@ void HUD_init()
 	hud_escort_init();
 	hud_damage_popup_init();
 	hud_support_view_init();
-	hud_init_squadmsg();		// initialize the vars needed for squadmate messaging
 	hud_objective_message_init();
 	hud_init_wingman_status_gauge();
 	hud_init_target_static();

@@ -591,7 +591,7 @@ LuaSEXP::network_argument LuaSEXP::getNetworkArgument(int node, int argnum, cons
 	case OPF_BOOL:
 		return value.getValue<bool>();
 	default: {
-		// an operator or container data is evaluated each time it is read, so a second read could differ
+		// an operator is evaluated each time it is read, so a second read could differ; container data isn't supported here
 		if ((Sexp_nodes[node].first != -1) || (Sexp_nodes[node].subtype == SEXP_ATOM_CONTAINER_DATA)) {
 			return {};
 		}

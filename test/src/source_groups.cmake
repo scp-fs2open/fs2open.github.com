@@ -127,6 +127,7 @@ add_file_folder("OSAPI"
 add_file_folder("Parse"
     parse/test_parselo.cpp
     parse/test_replace.cpp
+    parse/test_sexp_container_text.cpp
     parse/test_sexp_list_check.cpp
     parse/test_sexp_references.cpp
 )

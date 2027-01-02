@@ -823,6 +823,21 @@ const char *sexp_container_CTEXT(int node)
 
 	node = CAR(node);
 	Assert(node != -1);
+	if (node == -1)
+		return Empty_str;
+
+	// A modifier such as Remove_First or Get_Random gives another entry each time, but an operator can look at the same
+	// argument more than once.  So the first result is good for the whole operator call.
+	const int first_modifier = node;
+	const uint64_t current_call = get_current_sexp_call();
+	if (!Sexp_nodes[first_modifier].cache)
+		Sexp_nodes[first_modifier].cache = std::make_unique<sexp_cached_data>(OPF_CONTAINER_NAME);
+	else if (current_call != 0 && Sexp_nodes[first_modifier].cache->container_CTEXT_call == current_call)
+		return Sexp_nodes[first_modifier].cache->container_CTEXT_result;
+
+	// this stays if there is no result
+	Sexp_nodes[first_modifier].cache->container_CTEXT_call = current_call;
+	Sexp_nodes[first_modifier].cache->container_CTEXT_result[0] = '\0';
 
 	SCP_string result;
 
@@ -846,12 +861,8 @@ const char *sexp_container_CTEXT(int node)
 		}
 
 		if (result.front() != sexp_container::DELIM) {
-			if (!Sexp_nodes[node].cache) {
-				Sexp_nodes[node].cache = std::make_unique<sexp_cached_data>(OPF_CONTAINER_NAME, result);
-			} else {
-				Sexp_nodes[node].cache->update_container_CTEXT_result(result);
-			}
-			return Sexp_nodes[node].cache->container_CTEXT_result;
+			Sexp_nodes[first_modifier].cache->update_container_CTEXT_result(result);
+			return Sexp_nodes[first_modifier].cache->container_CTEXT_result;
 		} else {
 			// we're dealing with a multidimentional container
 			node = CDR(node);

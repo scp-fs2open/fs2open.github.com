@@ -6,6 +6,7 @@
 #include "wing.h"
 #include "wingformation.h"
 
+#include "mission/missionparse.h"
 #include "ship/ship.h"
 
 extern bool sexp_check_flag_array(const char *flag_name, Ship::Wing_Flags &wing_flag);
@@ -332,11 +333,10 @@ static int wing_getset_anchor_helper(lua_State* L, anchor_t wing::* field)
 
 	if (ADE_SETTING_VAR && s != nullptr)
 	{
-		Wings[wingnum].*field = (stricmp(s, "<no anchor>") == 0) ? anchor_t::invalid() : anchor_t(ship_registry_get_index(s));
+		Wings[wingnum].*field = (field == &wing::arrival_anchor) ? get_anchor(s, false) : anchor_t(ship_registry_get_index(s));
 	}
 
-	auto anchor_entry = ship_registry_get(Wings[wingnum].*field);
-	return ade_set_args(L, "s", anchor_entry ? anchor_entry->name : "<no anchor>");
+	return ade_set_args(L, "s", get_anchor_name(Wings[wingnum].*field).c_str());
 }
 
 ADE_VIRTVAR(ArrivalAnchor, l_Wing, "string", "The wing's arrival anchor", "string", "Arrival anchor, or nil if handle is invalid")
