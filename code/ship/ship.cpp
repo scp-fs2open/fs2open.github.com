@@ -7353,7 +7353,7 @@ void ship_subsys::clear()
 	parent_objnum = -1;
 	parent_subsys_index = -1;
 
-	sub_name[0] = 0;
+	display_name = "";
 	current_hits = max_hits = 0.0f;
 
     flags.reset();
@@ -7520,12 +7520,7 @@ static int subsys_set(int objnum, int ignore_subsys_info)
 		}
 
 		// if the table has set an alt name copy it
-		if (ship_system->system_info->alt_sub_name[0] != '\0') {
-			strcpy_s(ship_system->sub_name, ship_system->system_info->alt_sub_name);
-		}
-		else {
-			memset(ship_system->sub_name, '\0', sizeof(ship_system->sub_name));
-		}
+		ship_system->set_display_name(ship_system->system_info->alt_sub_name);
 
 		// copy subsystem target priorities stuff
 		ship_system->num_target_priorities = ship_system->system_info->num_target_priorities;
@@ -11446,6 +11441,7 @@ struct saved_subsys_state
 	SCP_string name;
 	float hits_pct = 0.0f;
 	bool blown_off = false;
+	std::optional<SCP_string> display_name;		// only if the mission changed it
 
 	// which runtime flags differ from what the subsystem's class and the mission would give it, and their values
 	flagset<Ship::Subsystem_Flags> changed, values;
@@ -11707,6 +11703,9 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 
 		saved.blown_off = subsystem_submodels_blown_off(sp, ss);
 
+		if (ss->display_name != ss->system_info->alt_sub_name)
+			saved.display_name = ss->display_name;
+
 		// only carry over what changed during the mission, so the old class's table settings don't override the new class's
 		{
 			flagset<Ship::Subsystem_Flags> default_flags;
@@ -11852,6 +11851,8 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 				ss->current_hits = ss->max_hits * saved.hits_pct;
 				if (saved.blown_off)
 					blow_off_subsystem_submodels(sp, ss);
+				if (saved.display_name)
+					ss->set_display_name(saved.display_name->c_str());
 
 				for (auto flag : Runtime_subsys_flags)
 				{
@@ -11872,7 +11873,7 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 							int goalnum = it->y;
 							ai_info* aip = &Ai_info[it->x];
 							if (goalnum == -1) {
-								set_targeted_subsys(aip, ss, n);
+								set_targeted_subsys(aip, ss, objnum);
 							} else {
 								aip->goals[goalnum].ai_submode = ss_index;
 							}
@@ -17487,23 +17488,31 @@ ship_subsys *ship_get_closest_subsys_in_sight(const ship *sp, int subsys_type, c
 	return closest_in_sight_subsys;
 }
 
-const char *ship_subsys_get_name(const ship_subsys *ss)
+const char* ship_subsys::get_display_name() const
 {
-	if( ss->sub_name[0] != '\0' )
-		return ss->sub_name;
+	if (has_display_name())
+		return display_name.c_str();
 	else
-		return ss->system_info->name;
+		return system_info->name;
 }
 
-bool ship_subsys_has_instance_name(const ship_subsys *ss)
+SCP_string ship_subsys::get_display_name_one_line() const
 {
-	if( ss->sub_name[0] != '\0' )
-		return true;
-	else
-		return false;
+	SCP_string name = get_display_name();
+	std::replace(name.begin(), name.end(), '|', ' ');
+	return name;
 }
 
-void ship_subsys_set_name(ship_subsys* ss, const char* n_name) { SCP_truncate_copy(ss->sub_name, n_name); }
+bool ship_subsys::has_display_name() const
+{
+	return flags[Ship::Subsystem_Flags::Has_display_name];
+}
+
+void ship_subsys::set_display_name(const char* new_name)
+{
+	display_name = new_name;
+	flags.set(Ship::Subsystem_Flags::Has_display_name, !display_name.empty());
+}
 
 //from aiturret.cpp. Less include...problems...this way.
 extern flagset<Weapon::Info_Flags> turret_weapon_aggregate_flags(const ship_weapon *swp);
@@ -17578,10 +17587,10 @@ const char *get_turret_subsys_name(const ship_weapon *swp)
 const char *ship_subsys_get_name_on_hud(const ship_subsys *ss)
 {
 	// get turret subsys name
-	if (ss->system_info->type == SUBSYSTEM_TURRET && !ship_subsys_has_instance_name(ss))
+	if (ss->system_info->type == SUBSYSTEM_TURRET && !ss->has_display_name())
 		return get_turret_subsys_name(&ss->weapons);
 	else
-		return ship_subsys_get_name(ss);
+		return ss->get_display_name();
 }
 
 const char *ship_subsys_get_canonical_name(const ship_subsys *ss)
@@ -17829,8 +17838,12 @@ SCP_string ship_return_orders(ship* sp)
 
 	case AI_GOAL_DESTROY_SUBSYSTEM: {
 		if (aip->targeted_subsys != nullptr) {
+			auto subsys = aip->targeted_subsys;
 			char subsys_name[NAME_LENGTH];
-			strcpy_s(subsys_name, aip->targeted_subsys->system_info->subobj_name);
+			if (subsys->has_display_name())
+				SCP_truncate_copy(subsys_name, subsys->get_display_name_one_line());
+			else
+				SCP_truncate_copy(subsys_name, subsys->system_info->subobj_name);
 			hud_targetbox_truncate_subsys_name(subsys_name);
 			sprintf(outbuf, XSTR("atk %s %s", 496), target_name, subsys_name);
 		} else {

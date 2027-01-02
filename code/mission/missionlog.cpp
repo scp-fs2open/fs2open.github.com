@@ -154,12 +154,30 @@ void mission_log_add_entry(LogType type, const char *pname, const char *sname, i
  			} else {
 				nprintf(("missionlog", "No secondary name for ship destroyed log entry!\n"));
 			}
-		} else if ( (type == LOG_SHIP_SUBSYS_DESTROYED) && (Ship_info[Ships[index].ship_info_index].is_small_ship()) ) {
+		} else if ( type == LOG_SHIP_SUBSYS_DESTROYED ) {
+			auto subsys = ship_get_subsys(&Ships[index], sname);
+			if (subsys != nullptr) {
+				entry.sname_display = subsys->get_display_name_one_line();
+			}
+
 			// make subsystem destroyed entries for small ships hidden
-			entry.flags |= MLF_HIDDEN;
+			if (Ship_info[Ships[index].ship_info_index].is_small_ship()) {
+				entry.flags |= MLF_HIDDEN;
+			}
 		} else if ( (type == LOG_SHIP_ARRIVED) && (Ships[index].wingnum != -1 ) ) {
 			// arrival of ships in wings don't display
 			entry.flags |= MLF_HIDDEN;
+		}
+		break;
+
+	case LOG_CAP_SUBSYS_CARGO_REVEALED:
+		index = ship_name_lookup( pname );
+		if (index >= 0) {
+			// without a display name, this entry shows the name that sexps use
+			auto subsys = ship_get_subsys(&Ships[index], sname);
+			if (subsys != nullptr && subsys->has_display_name()) {
+				entry.sname_display = subsys->get_display_name_one_line();
+			}
 		}
 		break;
 
@@ -691,21 +709,11 @@ void mission_log_init_scrollback(int pw, bool split_string)
 				message_log_add_segs(entry.sname_display.c_str(), thisColor, 0, &thisEntry.segments, split_string);
 				break;
 
-			case LOG_SHIP_SUBSYS_DESTROYED: {
-				ship_info* sip = &Ship_info[(int)((entry.index >> 16) & 0xffff)];
-				int model_index = (int)(entry.index & 0xffff);
-				const char* subsys_name;
-				if (strlen(sip->subsystems[model_index].alt_sub_name)) {
-					subsys_name = sip->subsystems[model_index].alt_sub_name;
-				} else {
-					subsys_name = sip->subsystems[model_index].name;
-				}
-
+			case LOG_SHIP_SUBSYS_DESTROYED:
 				message_log_add_segs(XSTR("Subsystem ", 410), LOG_COLOR_NORMAL, 0, &thisEntry.segments, split_string);
-				message_log_add_segs(subsys_name, LOG_COLOR_BRIGHT, 0, &thisEntry.segments, split_string);
+				message_log_add_segs(entry.sname_display.c_str(), LOG_COLOR_BRIGHT, 0, &thisEntry.segments, split_string);
 				message_log_add_segs(XSTR(" destroyed", 411), LOG_COLOR_NORMAL, 0, &thisEntry.segments, split_string);
 				break;
-			}
 
 			case LOG_SHIP_UNDOCKED:
 				message_log_add_segs(XSTR("Undocked with ", 412), LOG_COLOR_NORMAL, 0, &thisEntry.segments, split_string);

@@ -2436,7 +2436,7 @@ void HudGaugeDamage::render(float  /*frametime*/, bool config)
 				if (strlen(psub->alt_dmg_sub_name))
 					hud_subsys_list[num].name = psub->alt_dmg_sub_name;
 				else {
-					hud_subsys_list[num].name = ship_subsys_get_name(pss);
+					hud_subsys_list[num].name = pss->get_display_name();
 				}
 
 				hud_subsys_list[num].str = subsys_integrity;
@@ -2541,7 +2541,7 @@ void HudGaugeDamage::render(float  /*frametime*/, bool config)
 			info.name = n_firstline;
 		} else {
 			char temp_name[NAME_LENGTH];
-			strcpy_s(temp_name, hud_subsys_list[best_index].name);
+			SCP_truncate_copy(temp_name, hud_subsys_list[best_index].name);
 			hud_targetbox_truncate_subsys_name(temp_name);
 			info.name = temp_name;
 		}

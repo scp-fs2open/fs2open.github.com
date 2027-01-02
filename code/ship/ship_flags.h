@@ -37,6 +37,7 @@ namespace Ship {
 		Forced_target,				// The turrets current target is being forced by SEXP, and won't let it go until it dies or is cleared by SEXP
 		Forced_subsys_target,		// The turrets current subsystem target is being forced by SEXP, implies Forced_target
 		Turret_protected,			// turrets don't pick this subsystem to aim at, though they can still hit it
+		Has_display_name,
 
 		NUM_VALUES
 	};
