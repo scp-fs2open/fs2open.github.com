@@ -369,15 +369,11 @@ ADE_INDEXER(l_Mission_Debris, "number Index", "Array of debris in the current mi
 		return ade_set_error(L, "o", l_Debris.Set(object_h()));
 	}
 
-	idx--; // Lua -> C
+	int objnum = -1;
+	if (idx > 0)
+		objnum = object_subclass_at_index(Debris, Debris.size(), idx);
 
-	if( idx >= 0 && idx < (int)Debris.size() ) {
-		if (Debris[idx].objnum == -1) //Somehow accessed an invalid debris piece
-			return ade_set_error(L, "o", l_Debris.Set(object_h()));
-		return ade_set_args(L, "o", l_Debris.Set(object_h(Debris[idx].objnum)));
-	}
-
-	return ade_set_error(L, "o", l_Debris.Set(object_h()));
+	return ade_set_args(L, "o", l_Debris.Set(object_h(objnum)));
 }
 
 ADE_FUNC(__len, l_Mission_Debris, NULL,
@@ -386,7 +382,7 @@ ADE_FUNC(__len, l_Mission_Debris, NULL,
 		 "number",
 		 "Current number of debris particles")
 {
-	return ade_set_args(L, "i", (int)Debris.size());
+	return ade_set_args(L, "i", object_subclass_count(Debris, Debris.size()));
 }
 
 //****SUBLIBRARY: Mission/EscortShips
