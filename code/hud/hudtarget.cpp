@@ -2758,9 +2758,7 @@ void hud_target_subsystem_in_reticle()
 
 	if ( nearest_subsys != NULL ) {
 		set_targeted_subsys(Player_ai, nearest_subsys, Player_ai->target_objnum);
-		SCP_string r_name = Player_ai->targeted_subsys->get_display_name();
-		std::replace(r_name.begin(), r_name.end(), '|', ' ');
-		HUD_sourced_printf(HUD_SOURCE_HIDDEN, XSTR( "Targeting subsystem %s.", 323), r_name.c_str());
+		HUD_sourced_printf(HUD_SOURCE_HIDDEN, XSTR( "Targeting subsystem %s.", 323), Player_ai->targeted_subsys->get_display_name_one_line().c_str());
 		Ships[shipnum].last_targeted_subobject[Player_num] =  Player_ai->targeted_subsys;
 	}
 	else {

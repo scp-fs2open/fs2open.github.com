@@ -157,8 +157,7 @@ void mission_log_add_entry(LogType type, const char *pname, const char *sname, i
 		} else if ( type == LOG_SHIP_SUBSYS_DESTROYED ) {
 			auto subsys = ship_get_subsys(&Ships[index], sname);
 			if (subsys != nullptr) {
-				entry.sname_display = subsys->get_display_name();
-				std::replace(entry.sname_display.begin(), entry.sname_display.end(), '|', ' ');
+				entry.sname_display = subsys->get_display_name_one_line();
 			}
 
 			// make subsystem destroyed entries for small ships hidden
@@ -177,8 +176,7 @@ void mission_log_add_entry(LogType type, const char *pname, const char *sname, i
 			// without a display name, this entry shows the name that sexps use
 			auto subsys = ship_get_subsys(&Ships[index], sname);
 			if (subsys != nullptr && subsys->has_display_name()) {
-				entry.sname_display = subsys->get_display_name();
-				std::replace(entry.sname_display.begin(), entry.sname_display.end(), '|', ' ');
+				entry.sname_display = subsys->get_display_name_one_line();
 			}
 		}
 		break;

@@ -473,6 +473,7 @@ public:
 	void clear();
 
 	const char* get_display_name() const;
+	SCP_string get_display_name_one_line() const;
 	bool has_display_name() const;
 	void set_display_name(const char* new_name);
 };
@@ -1994,7 +1995,6 @@ extern ship_subsys *ship_get_subsys(const ship *shipp, const char *subsys_name);
 extern int ship_get_num_subsys(const ship *shipp);
 extern ship_subsys *ship_get_closest_subsys_in_sight(const ship *sp, int subsys_type, const vec3d *attacker_pos);
 
-//WMC
 const char *ship_subsys_get_name_on_hud(const ship_subsys *ss);
 const char *ship_subsys_get_canonical_name(const ship_subsys *ss);
 

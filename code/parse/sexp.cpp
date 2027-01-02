@@ -42528,7 +42528,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\tChanges the display name of the specified subsystem on the specified ship\r\n"
 		"\tTakes 3 or more arguments\r\n"
 		"\t1: Name of the ship.\r\n"
-		"\t2: New display name for the subsystem (names larger than the maximum display size will be truncated)\r\n"
+		"\t2: New display name for the subsystem\r\n"
 		"\tRest: Name(s) of subsystem(s) to change (ship must be in-mission)\r\n"
 	},
 

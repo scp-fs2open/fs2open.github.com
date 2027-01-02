@@ -17496,6 +17496,13 @@ const char* ship_subsys::get_display_name() const
 		return system_info->name;
 }
 
+SCP_string ship_subsys::get_display_name_one_line() const
+{
+	SCP_string name = get_display_name();
+	std::replace(name.begin(), name.end(), '|', ' ');
+	return name;
+}
+
 bool ship_subsys::has_display_name() const
 {
 	return flags[Ship::Subsystem_Flags::Has_display_name];
@@ -17833,8 +17840,10 @@ SCP_string ship_return_orders(ship* sp)
 		if (aip->targeted_subsys != nullptr) {
 			auto subsys = aip->targeted_subsys;
 			char subsys_name[NAME_LENGTH];
-			SCP_truncate_copy(subsys_name, subsys->has_display_name() ? subsys->get_display_name() : subsys->system_info->subobj_name);
-			std::replace(subsys_name, subsys_name + strlen(subsys_name), '|', ' ');
+			if (subsys->has_display_name())
+				SCP_truncate_copy(subsys_name, subsys->get_display_name_one_line());
+			else
+				SCP_truncate_copy(subsys_name, subsys->system_info->subobj_name);
 			hud_targetbox_truncate_subsys_name(subsys_name);
 			sprintf(outbuf, XSTR("atk %s %s", 496), target_name, subsys_name);
 		} else {

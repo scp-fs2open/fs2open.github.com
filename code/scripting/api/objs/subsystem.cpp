@@ -386,7 +386,7 @@ ADE_VIRTVAR(GunPosition, l_Subsystem, "vector", "Subsystem gun position with reg
 	return ade_set_args(L, "o", l_Vector.Set(sm->offset));
 }
 
-ADE_VIRTVAR(Name, l_Subsystem, "string", "Subsystem name", "string", "Subsystem name, or an empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_Subsystem, "string", "Subsystem display name if it has one, otherwise the subsystem name from the model. Use CanonicalName to reference the subsystem in a SEXP or script.", "string", "Subsystem name, or an empty string if handle is invalid")
 {
 	ship_subsys_h *sso = nullptr;
 	const char* s = nullptr;
