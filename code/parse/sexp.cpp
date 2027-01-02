@@ -6168,6 +6168,34 @@ int sexp_atoi(int node)
 	return num;
 }
 
+/**
+ * A version of can_construe_as_integer that knows about number caching.
+ */
+bool sexp_can_construe_as_integer(int node)
+{
+	if (node < 0)
+		return false;
+
+	// SEXP caching is not set up to work in FRED, so bypass all the caching code in that case
+	if (!Fred_running)
+	{
+		if (Sexp_nodes[node].cache && Sexp_nodes[node].cache->sexp_node_data_type == OPF_NUMBER)
+			return true;
+
+		// maybe forward to a special-arg node
+		if (Sexp_nodes[node].flags & SNF_SPECIAL_ARG_IN_NODE)
+		{
+			auto current_argument = Sexp_replacement_arguments.back();
+			int arg_node = current_argument.second;
+
+			if (arg_node >= 0)
+				return sexp_can_construe_as_integer(arg_node);
+		}
+	}
+
+	return can_construe_as_integer(CTEXT(node));
+}
+
 /*
  * This can be used by both FRED and FSO.  When in FSO, it incorporates caching that runs parallel to the main data caching.
  * Note that this function does not do special-arg forwarding because it operates on the node text, not the CTEXT, and thus
