@@ -4665,7 +4665,7 @@ void preload_turret_change_weapon(const char *text)
 	if (idx < 0)
 		return;
 
-	weapon_mark_as_used(idx);
+	weapon_page_in(idx);
 }
 
 void preload_texture(const char* text)
@@ -6236,22 +6236,17 @@ int sexp_get_variable_index(int node)
 int add_sexps(int n)
 {
 	int	val, sum = 0;
+	bool is_nan, is_nan_forever;
 
 	if (n != -1) {
-		if (CAR(n) != -1) {
-			val = eval_sexp(CAR(n));
+		sum = eval_num(n, is_nan, is_nan_forever);
 
-			// be sure to check for the NAN value when doing arithmetic -- this value should
-			// get propagated to the next highest function.
-			if (Sexp_nodes[CAR(n)].value == SEXP_NAN)
-				return SEXP_NAN;
-			else if (Sexp_nodes[CAR(n)].value == SEXP_NAN_FOREVER)
-				return SEXP_NAN_FOREVER;
-
-			sum = val;
-		}
-		else
-			sum = sexp_atoi(n);
+		// be sure to check for the NAN value when doing arithmetic -- this value should
+		// get propagated to the next highest function.
+		if (is_nan)
+			return SEXP_NAN;
+		if (is_nan_forever)
+			return SEXP_NAN_FOREVER;
 
 		while (CDR(n) != -1) {
 			val = eval_sexp(CDR(n));
@@ -6274,22 +6269,17 @@ int add_sexps(int n)
 int sub_sexps(int n)
 {
 	int	val, sum = 0;
+	bool is_nan, is_nan_forever;
 
 	if (n != -1) {
-		if (CAR(n) != -1) {
-			val = eval_sexp(CAR(n));
+		sum = eval_num(n, is_nan, is_nan_forever);
 
-			// be sure to check for the NAN value when doing arithmetic -- this value should
-			// get propagated to the next highest function.
-			if (Sexp_nodes[CAR(n)].value == SEXP_NAN)
-				return SEXP_NAN;
-			else if (Sexp_nodes[CAR(n)].value == SEXP_NAN_FOREVER)
-				return SEXP_NAN_FOREVER;
-
-			sum = val;
-		}
-		else
-			sum = sexp_atoi(n);
+		// be sure to check for the NAN value when doing arithmetic -- this value should
+		// get propagated to the next highest function.
+		if (is_nan)
+			return SEXP_NAN;
+		if (is_nan_forever)
+			return SEXP_NAN_FOREVER;
 
 		while (CDR(n) != -1) {
 			val = eval_sexp(CDR(n));
@@ -6312,22 +6302,17 @@ int sub_sexps(int n)
 int mul_sexps(int n)
 {
 	int	val, sum = 0;
+	bool is_nan, is_nan_forever;
 
 	if (n != -1) {
-		if (CAR(n) != -1) {
-			val = eval_sexp(CAR(n));
+		sum = eval_num(n, is_nan, is_nan_forever);
 
-			// be sure to check for the NAN value when doing arithmetic -- this value should
-			// get propagated to the next highest function.
-			if (Sexp_nodes[CAR(n)].value == SEXP_NAN)
-				return SEXP_NAN;
-			else if (Sexp_nodes[CAR(n)].value == SEXP_NAN_FOREVER)
-				return SEXP_NAN_FOREVER;
-
-			sum = val;
-		}
-		else
-			sum = sexp_atoi(n);
+		// be sure to check for the NAN value when doing arithmetic -- this value should
+		// get propagated to the next highest function.
+		if (is_nan)
+			return SEXP_NAN;
+		if (is_nan_forever)
+			return SEXP_NAN_FOREVER;
 
 		while (CDR(n) != -1) {
 			val = eval_sexp(CDR(n));
@@ -6350,22 +6335,17 @@ int mul_sexps(int n)
 int div_sexps(int n)
 {
 	int	val, sum = 0;
+	bool is_nan, is_nan_forever;
 
 	if (n != -1) {
-		if (CAR(n) != -1) {
-			val = eval_sexp(CAR(n));
+		sum = eval_num(n, is_nan, is_nan_forever);
 
-			// be sure to check for the NAN value when doing arithmetic -- this value should
-			// get propagated to the next highest function.
-			if (Sexp_nodes[CAR(n)].value == SEXP_NAN)
-				return SEXP_NAN;
-			else if (Sexp_nodes[CAR(n)].value == SEXP_NAN_FOREVER)
-				return SEXP_NAN_FOREVER;
-
-			sum = val;
-		}
-		else
-			sum = sexp_atoi(n);
+		// be sure to check for the NAN value when doing arithmetic -- this value should
+		// get propagated to the next highest function.
+		if (is_nan)
+			return SEXP_NAN;
+		if (is_nan_forever)
+			return SEXP_NAN_FOREVER;
 
 		while (CDR(n) != -1) {
 			val = eval_sexp(CDR(n));
@@ -6393,22 +6373,17 @@ int div_sexps(int n)
 int mod_sexps(int n)
 {
 	int	val, sum = 0;
+	bool is_nan, is_nan_forever;
 
 	if (n != -1) {
-		if (CAR(n) != -1) {
-			val = eval_sexp(CAR(n));
+		sum = eval_num(n, is_nan, is_nan_forever);
 
-			// be sure to check for the NAN value when doing arithmetic -- this value should
-			// get propagated to the next highest function.
-			if (Sexp_nodes[CAR(n)].value == SEXP_NAN)
-				return SEXP_NAN;
-			else if (Sexp_nodes[CAR(n)].value == SEXP_NAN_FOREVER)
-				return SEXP_NAN_FOREVER;
-
-			sum = val;
-		}
-		else
-			sum = sexp_atoi(n);
+		// be sure to check for the NAN value when doing arithmetic -- this value should
+		// get propagated to the next highest function.
+		if (is_nan)
+			return SEXP_NAN;
+		if (is_nan_forever)
+			return SEXP_NAN_FOREVER;
 
 		while (CDR(n) != -1) {
 			val = eval_sexp(CDR(n));
@@ -6603,7 +6578,8 @@ int signum_sexp(int node)
 int sexp_is_nan(int n)
 {
 	// if this sexp has an operator, evaluate it
-	if (CAR(n) != -1) {
+	// CAR() of a container data node is the container modifier
+	if (CAR(n) != -1 && Sexp_nodes[n].subtype != SEXP_ATOM_CONTAINER_DATA) {
 		eval_sexp(CAR(n));
 
 		// see whether the result was NaN
@@ -6627,20 +6603,10 @@ int sexp_is_nan(int n)
 // Goober5000
 int sexp_nan_to_number(int n)
 {
-	// if this sexp has an operator, evaluate it
-	if (CAR(n) != -1) {
-		int val = eval_sexp(CAR(n));
+	bool is_nan, is_nan_forever;
 
-		// see whether the result was NaN
-		if (Sexp_nodes[CAR(n)].value == SEXP_NAN || Sexp_nodes[CAR(n)].value == SEXP_NAN_FOREVER)
-			return 0;
-
-		// if not NaN, result is acceptable
-		return val;
-	}
-	// straight-up numeric or string arguments cannot be NaN
-	else
-		return sexp_atoi(n);
+	// this is 0 if the result was NaN
+	return eval_num(n, is_nan, is_nan_forever);
 }
 
 // Goober5000
@@ -14548,16 +14514,42 @@ void sexp_start_music(int loop, int sexp_var)
 		audiostream_play(music_handle, (Master_event_music_volume * aav_music_volume), loop);
 }
 
+// For arguments that can be a number or a name.  Returns true if the argument is a number.
+static bool eval_number_or_name(int node, int &num, const char *&name, bool &is_nan, bool &is_nan_forever)
+{
+	num = -1;
+	is_nan = is_nan_forever = false;
+
+	// only get the text once, because a container modifier can pick another entry each time
+	name = CTEXT(node);
+
+	// CAR() of a container data node is the container modifier
+	if ((CAR(node) != -1 && Sexp_nodes[node].subtype != SEXP_ATOM_CONTAINER_DATA) || Sexp_nodes[node].subtype == SEXP_ATOM_NUMBER)
+	{
+		num = eval_num(node, is_nan, is_nan_forever);
+		return true;
+	}
+
+	if (*name != '\0' && can_construe_as_integer(name))
+	{
+		num = atoi(name);
+		return true;
+	}
+
+	return false;
+}
+
 gamesnd_id sexp_get_sound_index(int node)
 {
 	Assert(node >= 0);
+	int index;
+	const char *sound_name;
 	bool is_nan, is_nan_forever;
 	gamesnd_id sound_index;
 
-	// this node is another SEXP operator or a plain number
-	if (CAR(node) != -1 || Sexp_nodes[node].subtype == SEXP_ATOM_NUMBER)
+	// is it a number?
+	if (eval_number_or_name(node, index, sound_name, is_nan, is_nan_forever))
 	{
-		int index = eval_num(node, is_nan, is_nan_forever);
 		if (is_nan || is_nan_forever)
 			index = -1;
 
@@ -14566,8 +14558,6 @@ gamesnd_id sexp_get_sound_index(int node)
 	// it's gotta be a name
 	else
 	{
-		const char *sound_name = CTEXT(node);
-
 		// if it's not <none>, try looking it up
 		if (stricmp(sound_name, SEXP_NONE_STRING) != 0)
 		{
@@ -15145,19 +15135,13 @@ void sexp_explosion_effect(int n)
 	// fireball type
 	// -------------
 
-	// this node is another SEXP operator or a plain number
-	num = -1;
-	if (CAR(n) != -1 || Sexp_nodes[n].subtype == SEXP_ATOM_NUMBER)
-	{
-		num = eval_num(n, is_nan, is_nan_forever);
-		if (is_nan || is_nan_forever)
-			return;
-	}
-	else if (sexp_can_construe_as_integer(n))
-		num = sexp_atoi(n);
+	const char *unique_id;
+	bool is_number = eval_number_or_name(n, num, unique_id, is_nan, is_nan_forever);
+	if (is_nan || is_nan_forever)
+		return;
 
 	// is it a number?
-	if (num >= 0)
+	if (is_number)
 	{
 		if (num == 0)
 		{
@@ -15184,7 +15168,6 @@ void sexp_explosion_effect(int n)
 	// it's gotta be a name
 	else
 	{
-		const char *unique_id = CTEXT(n);
 		fireball_type = fireball_info_lookup(unique_id);
 
 		if (fireball_type < 0)
@@ -15346,19 +15329,13 @@ void sexp_warp_effect(int n)
 	// fireball type
 	// -------------
 
-	// this node is another SEXP operator or a plain number
-	num = -1;
-	if (CAR(n) != -1 || Sexp_nodes[n].subtype == SEXP_ATOM_NUMBER)
-	{
-		num = eval_num(n, is_nan, is_nan_forever);
-		if (is_nan || is_nan_forever)
-			return;
-	}
-	else if (sexp_can_construe_as_integer(n))
-		num = sexp_atoi(n);
+	const char *unique_id;
+	bool is_number = eval_number_or_name(n, num, unique_id, is_nan, is_nan_forever);
+	if (is_nan || is_nan_forever)
+		return;
 
 	// is it a number?
-	if (num >= 0)
+	if (is_number)
 	{
 		if (num == 0)
 		{
@@ -15381,7 +15358,6 @@ void sexp_warp_effect(int n)
 	// it's gotta be a name
 	else
 	{
-		const char *unique_id = CTEXT(n);
 		fireball_type = fireball_info_lookup(unique_id);
 
 		if (fireball_type < 0)
@@ -24233,7 +24209,7 @@ void sexp_set_arrival_info(int node)
 	else
 	{
 		// find the anchor
-		arrival_anchor = anchor_t(ship_registry_get_index(CTEXT(n)));
+		arrival_anchor = get_anchor(CTEXT(n), false);
 	}
 	n = CDR(n);
 
@@ -24267,7 +24243,7 @@ void sexp_set_arrival_info(int node)
 		shipp->arrival_anchor = arrival_anchor;
 		shipp->arrival_path_mask = arrival_mask;
 		shipp->arrival_distance = arrival_distance;
-		shipp->arrival_delay = arrival_delay;
+		shipp->arrival_delay = -arrival_delay;	// negative until the timer starts
 
 		shipp->flags.set(Ship::Ship_Flags::No_arrival_warp, !show_warp);
 		shipp->flags.set(Ship::Ship_Flags::Same_arrival_warp_when_docked, !adjust_warp_when_docked);
@@ -24280,7 +24256,7 @@ void sexp_set_arrival_info(int node)
 		wingp->arrival_anchor = arrival_anchor;
 		wingp->arrival_path_mask = arrival_mask;
 		wingp->arrival_distance = arrival_distance;
-		wingp->arrival_delay = arrival_delay;
+		wingp->arrival_delay = -arrival_delay;
 
 		wingp->flags.set(Ship::Wing_Flags::No_arrival_warp, !show_warp);
 		wingp->flags.set(Ship::Wing_Flags::Same_arrival_warp_when_docked, !adjust_warp_when_docked);
@@ -24293,7 +24269,7 @@ void sexp_set_arrival_info(int node)
 		p_objp->arrival_anchor = arrival_anchor;
 		p_objp->arrival_path_mask = arrival_mask;
 		p_objp->arrival_distance = arrival_distance;
-		p_objp->arrival_delay = arrival_delay;
+		p_objp->arrival_delay = -arrival_delay;
 
 		p_objp->flags.set(Mission::Parse_Object_Flags::SF_No_arrival_warp, !show_warp);
 		p_objp->flags.set(Mission::Parse_Object_Flags::SF_Same_arrival_warp_when_docked, !adjust_warp_when_docked);
@@ -24366,7 +24342,7 @@ void sexp_set_departure_info(int node)
 		shipp->departure_location = departure_location;
 		shipp->departure_anchor = departure_anchor;
 		shipp->departure_path_mask = departure_mask;
-		shipp->departure_delay = departure_delay;
+		shipp->departure_delay = -departure_delay;	// negative until the timer starts
 
 		shipp->flags.set(Ship::Ship_Flags::No_departure_warp, !show_warp);
 		shipp->flags.set(Ship::Ship_Flags::Same_departure_warp_when_docked, !adjust_warp_when_docked);
@@ -24378,7 +24354,7 @@ void sexp_set_departure_info(int node)
 		wingp->departure_location = departure_location;
 		wingp->departure_anchor = departure_anchor;
 		wingp->departure_path_mask = departure_mask;
-		wingp->departure_delay = departure_delay;
+		wingp->departure_delay = -departure_delay;
 
 		wingp->flags.set(Ship::Wing_Flags::No_departure_warp, !show_warp);
 		wingp->flags.set(Ship::Wing_Flags::Same_departure_warp_when_docked, !adjust_warp_when_docked);
@@ -24390,7 +24366,7 @@ void sexp_set_departure_info(int node)
 		p_objp->departure_location = departure_location;
 		p_objp->departure_anchor = departure_anchor;
 		p_objp->departure_path_mask = departure_mask;
-		p_objp->departure_delay = departure_delay;
+		p_objp->departure_delay = -departure_delay;
 
 		p_objp->flags.set(Mission::Parse_Object_Flags::SF_No_departure_warp, !show_warp);
 		p_objp->flags.set(Mission::Parse_Object_Flags::SF_Same_departure_warp_when_docked, !adjust_warp_when_docked);
@@ -25372,7 +25348,7 @@ int process_special_sexps(int index)
 {
 	switch (index) {
 	case 0:	//	Ship "Freighter 1" is aspect locked by player.
-		if (Player_ai->target_objnum != -1) {
+		if (Player_ai->target_objnum != -1 && Objects[Player_ai->target_objnum].type == OBJ_SHIP) {
 			if (!(stricmp(Ships[Objects[Player_ai->target_objnum].instance].ship_name, "Freighter 1"))) {
 				if (Player_ai->current_target_is_locked)
 					return SEXP_TRUE;
@@ -25401,7 +25377,7 @@ int process_special_sexps(int index)
 		return SEXP_FALSE;
 
 	case 2:	//	Ship "Freighter 1", subsystem "Weapons" is aspect locked by player.
-		if (Player_ai->target_objnum != -1) {
+		if (Player_ai->target_objnum != -1 && Objects[Player_ai->target_objnum].type == OBJ_SHIP && Player_ai->targeted_subsys != nullptr) {
 			if (!(stricmp(Ships[Objects[Player_ai->target_objnum].instance].ship_name, "Freighter 1"))) {
 				if (!(subsystem_stricmp(Player_ai->targeted_subsys->system_info->name, "Weapons"))) {
 					if (Player_ai->current_target_is_locked){
@@ -25952,6 +25928,10 @@ int sexp_special_training_check(int node)
 		return SEXP_KNOWN_FALSE;
 	if (num == SPECIAL_CHECK_TRAINING_FAILURE)
 		return Training_failure ? SEXP_TRUE : SEXP_FALSE;
+
+	// arrival cues are also checked while the mission loads, before there is a player
+	if (Player_obj == nullptr || Player_ship == nullptr || Player_ai == nullptr)
+		return SEXP_FALSE;
 
 	// To MK: do whatever you want with this number here.
 	rtn = process_special_sexps(num);
@@ -36668,6 +36648,12 @@ bool is_sexp_node_numeric(int node)
 {
 	Assert(node >= 0);
 
+	if (Sexp_nodes[node].subtype == SEXP_ATOM_CONTAINER_DATA)
+	{
+		const auto *p_container = get_sexp_container(Sexp_nodes[node].text);
+		return p_container != nullptr && any(p_container->type & ContainerType::NUMBER_DATA);
+	}
+
 	// make the common case fast: if the node has a CAR node, that means it uses an operator;
 	// and operators cannot currently return strings
 	if (Sexp_nodes[node].first >= 0)
@@ -42207,7 +42193,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t3: Arrival anchor (optional; only required for certain locations)\r\n"
 		"\t4: Arrival path mask (optional; this is a bitfield where the bits set to 1 correspond to the paths to use; defaults to 0 which is a special case that means all paths can be used)\r\n"
 		"\t5: Arrival distance (optional; defaults to 0)\r\n"
-		"\t6: Arrival delay (optional; defaults to 0)\r\n"
+		"\t6: Arrival delay in seconds (optional; defaults to 0); setting it again restarts the delay\r\n"
 		"\t7: Whether to show a jump effect if arriving from subspace (optional; defaults to true)\r\n"
 		"\t8: Whether to adjust the size of the jump effect if the ship is docked (optional; defaults to true)\r\n"
 	},
@@ -42219,7 +42205,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t2: Departure location\r\n"
 		"\t3: Departure anchor (optional; only required for certain locations)\r\n"
 		"\t4: Departure path mask (optional; this is a bitfield where the bits set to 1 correspond to the paths to use; defaults to 0 which is a special case that means all paths can be used)\r\n"
-		"\t5: Departure delay (optional; defaults to 0)\r\n"
+		"\t5: Departure delay in seconds (optional; defaults to 0); setting it again restarts the delay\r\n"
 		"\t6: Whether to show a jump effect if departing to subspace (optional; defaults to true)\r\n"
 		"\t7: Whether to adjust the size of the jump effect if the ship is docked (optional; defaults to true)\r\n"
 	},

@@ -1206,6 +1206,8 @@ void game_level_init()
 	mission_goals_and_events_init();
 	mission_log_init();
 	messages_init();
+	training_mission_init();
+	hud_init_squadmsg();
 	obj_snd_level_init();					// init object-linked persistant sounds
 	anim_level_init();
 	shockwave_level_init();
@@ -1584,8 +1586,6 @@ void game_post_level_init()
 #ifndef NDEBUG
 	game_event_debug_init();
 #endif
-
-	training_mission_init();
 
 	// the asteroids enabled variable can be set via sexp 
 	// so ensure it is resets to the default value before creating asteroids 

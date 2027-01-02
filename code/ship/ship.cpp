@@ -17135,7 +17135,7 @@ int ship_get_random_ship_in_wing(int wingnum, int flags, float max_dist, int get
 // because now it is only used for getting a random ship for a message and cargo containers
 // can't send messages.  This function is an example of kind of bad coding :-(
 // input:	max_dist	=>	OPTIONAL PARAMETER (default value 0.0f) max range ship can be from player
-int ship_get_random_team_ship(int team_mask, int flags, float max_dist )
+int ship_get_random_team_ship(int team_mask, int flags, float max_dist, const SCP_vector<int> &arriving_ships)
 {
 	int num, which_one;
 	object *obj_list[MAX_SHIPS];
@@ -17163,6 +17163,13 @@ int ship_get_random_team_ship(int team_mask, int flags, float max_dist )
 		if ( Ships[objp->instance].flags[Ship_Flags::Dying] ) {
 			continue;
 		}
+
+		// arriving ships, and the ships docked with them, don't have their position yet
+		const bool arriving = std::any_of(arriving_ships.begin(), arriving_ships.end(), [objp](int shipnum) {
+			return dock_check_find_docked_object(objp, &Objects[Ships[shipnum].objnum]);		// also true for the ship itself
+		});
+		if (arriving)
+			continue;
 
 		// see if ship is within max_dist units
 		if ( max_dist > 0 ) {

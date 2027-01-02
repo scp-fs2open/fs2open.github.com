@@ -799,8 +799,7 @@ bool post_process_mission(mission *pm);
 int allocate_subsys_status();
 void parse_common_object_data(p_object	*objp);
 void parse_asteroid_fields(mission *pm);
-int mission_set_arrival_location(anchor_t anchor, ArrivalLocation location, int distance, int objnum, int path_mask, vec3d *new_pos, matrix *new_orient);
-anchor_t get_anchor(const char *name);
+int mission_set_arrival_location(anchor_t anchor, ArrivalLocation location, int distance, int objnum, int path_mask, vec3d *new_pos, matrix *new_orient, const SCP_vector<int> &arriving_ships);
 void mission_parse_set_up_initial_docks();
 void mission_parse_set_arrival_locations();
 void mission_set_wing_arrival_location( wing *wingp, int num_to_set );
@@ -2971,7 +2970,7 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 				if (MULTIPLAYER_CLIENT)
 					location = ArrivalLocation::AT_LOCATION;
 
-				anchor_objnum = mission_set_arrival_location(p_objp->arrival_anchor, location, p_objp->arrival_distance, objnum, p_objp->arrival_path_mask, NULL, NULL);
+				anchor_objnum = mission_set_arrival_location(p_objp->arrival_anchor, location, p_objp->arrival_distance, objnum, p_objp->arrival_path_mask, nullptr, nullptr, { SHIP_INDEX(shipp) });
 
 				// Goober5000 - warpin start moved to parse_create_object
 			}
@@ -3542,7 +3541,7 @@ int parse_object(mission *pm, int  /*flag*/, p_object *p_objp)
 	{
 		required_string("$Arrival Anchor:");
 		stuff_string(name, F_NAME, NAME_LENGTH);
-		p_objp->arrival_anchor = get_anchor(name);
+		p_objp->arrival_anchor = get_anchor(name, true);
 	}
 
 	p_objp->arrival_path_mask = -1;		// -1 only until resolved
@@ -3579,7 +3578,7 @@ int parse_object(mission *pm, int  /*flag*/, p_object *p_objp)
 	{
 		required_string("$Departure Anchor:");
 		stuff_string(name, F_NAME, NAME_LENGTH);
-		p_objp->departure_anchor = get_anchor(name);
+		p_objp->departure_anchor = get_anchor(name, true);
 	}
 
 	p_objp->departure_path_mask = -1;		// -1 only until resolved
@@ -5000,7 +4999,7 @@ void parse_wing(mission *pm)
 	{
 		required_string("$Arrival Anchor:");
 		stuff_string(name, F_NAME, NAME_LENGTH);
-		wingp->arrival_anchor = get_anchor(name);
+		wingp->arrival_anchor = get_anchor(name, true);
 	}
 
 	wingp->arrival_path_mask = -1;		// -1 only until resolved
@@ -5037,7 +5036,7 @@ void parse_wing(mission *pm)
 	{
 		required_string("$Departure Anchor:");
 		stuff_string( name, F_NAME, NAME_LENGTH );
-		wingp->departure_anchor = get_anchor(name);
+		wingp->departure_anchor = get_anchor(name, true);
 	}
 
 	wingp->departure_path_mask = -1;		// -1 only until resolved
@@ -7704,12 +7703,14 @@ void mission_set_wing_arrival_location( wing *wingp, int num_to_set )
 	// get the starting index into the ship_index array of the first ship whose location we need set.
 
 	index = wingp->current_count - num_to_set;
+	const SCP_vector<int> arriving_ships(wingp->ship_index + index, wingp->ship_index + wingp->current_count);
+
 	if ( (wingp->arrival_location == ArrivalLocation::FROM_DOCK_BAY) || (wingp->arrival_location == ArrivalLocation::AT_LOCATION) ) {
 		while ( index < wingp->current_count ) {
 			object *objp;
 
 			objp = &Objects[Ships[wingp->ship_index[index]].objnum];
-			anchor_objnum = mission_set_arrival_location(wingp->arrival_anchor, wingp->arrival_location, wingp->arrival_distance, OBJ_INDEX(objp), wingp->arrival_path_mask, NULL, NULL);
+			anchor_objnum = mission_set_arrival_location(wingp->arrival_anchor, wingp->arrival_location, wingp->arrival_distance, OBJ_INDEX(objp), wingp->arrival_path_mask, nullptr, nullptr, arriving_ships);
 
 			index++;
 		}
@@ -7723,7 +7724,7 @@ void mission_set_wing_arrival_location( wing *wingp, int num_to_set )
 		// or in front of some other ship.
 		index = wingp->current_count - num_to_set;
 		leader_objp = &Objects[Ships[wingp->ship_index[index]].objnum];
-		anchor_objnum = mission_set_arrival_location(wingp->arrival_anchor, wingp->arrival_location, wingp->arrival_distance, OBJ_INDEX(leader_objp), wingp->arrival_path_mask, &pos, &orient);
+		anchor_objnum = mission_set_arrival_location(wingp->arrival_anchor, wingp->arrival_location, wingp->arrival_distance, OBJ_INDEX(leader_objp), wingp->arrival_path_mask, &pos, &orient, arriving_ships);
 		if (anchor_objnum != -1) {
 			// the warp-in is sized based on the entire docked group, so they must all be in their proper positions
 			if (Game_mode & GM_IN_MISSION)
@@ -7800,7 +7801,7 @@ void mission_parse_set_arrival_locations()
 			continue;
 
 		// call function to set arrival location for this ship.
-		mission_set_arrival_location( shipp->arrival_anchor, shipp->arrival_location, shipp->arrival_distance, so->objnum, shipp->arrival_path_mask, NULL, NULL);
+		mission_set_arrival_location( shipp->arrival_anchor, shipp->arrival_location, shipp->arrival_distance, so->objnum, shipp->arrival_path_mask, nullptr, nullptr, { SHIP_INDEX(shipp) });
 		warn_if_bay_anchor_absent("Ship", shipp->ship_name, shipp->arrival_location, shipp->arrival_anchor);
 	}
 
@@ -8206,7 +8207,7 @@ bool mission_check_ship_yet_to_arrive(const char *name)
  * Sets the arrival location of a parse object according to the arrival location of the object.
  * @return objnum of anchor ship if there is one, -1 otherwise.
  */
-int mission_set_arrival_location(anchor_t anchor, ArrivalLocation location, int dist, int objnum, int path_mask, vec3d *new_pos, matrix *new_orient)
+int mission_set_arrival_location(anchor_t anchor, ArrivalLocation location, int dist, int objnum, int path_mask, vec3d *new_pos, matrix *new_orient, const SCP_vector<int> &arriving_ships)
 {
 	int shipnum, anchor_objnum;
 	vec3d anchor_pos, rand_vec, new_fvec;
@@ -8231,7 +8232,7 @@ int mission_set_arrival_location(anchor_t anchor, ArrivalLocation location, int 
 		iff_index &= ~ANCHOR_SPECIAL_ARRIVAL_PLAYER;
 
 		// get ship
-		shipnum = ship_get_random_team_ship(iff_get_mask(iff_index), get_players ? SHIP_GET_ONLY_PLAYERS : SHIP_GET_ANY_SHIP);
+		shipnum = ship_get_random_team_ship(iff_get_mask(iff_index), get_players ? SHIP_GET_ONLY_PLAYERS : SHIP_GET_ANY_SHIP, 0.0f, arriving_ships);
 	}
 	// if we didn't find the arrival anchor in the list of special nodes, then it must be a ship registry index
 	else
@@ -9283,41 +9284,66 @@ continue_outer_loop:
  */
 anchor_t get_special_anchor(const char *name)
 {
-	char tmp[NAME_LENGTH + 15];
-	const char *iff_name;
-	int iff_index;
-	
 	if (strnicmp(name, "<any ", 5) != 0)
 		return anchor_t::invalid();
 
-	strcpy_s(tmp, name+5);
-	iff_name = strtok(tmp, " >");
-	if (iff_name == nullptr)
-		return anchor_t::invalid();
+	SCP_string iff_name = name + 5;
+	if (!iff_name.empty() && iff_name.back() == '>')
+		iff_name.pop_back();
+
+	// restrict to players?
+	const SCP_string player_suffix = " player";
+	bool restrict_to_players = iff_name.size() > player_suffix.size()
+		&& !stricmp(iff_name.c_str() + iff_name.size() - player_suffix.size(), player_suffix.c_str());
+	if (restrict_to_players)
+		iff_name.resize(iff_name.size() - player_suffix.size());
 
 	// hack substitute "hostile" for "enemy"
-	if (!stricmp(iff_name, "enemy"))
+	if (!stricmp(iff_name.c_str(), "enemy"))
 		iff_name = "hostile";
 
-	iff_index = iff_lookup(iff_name);
+	int iff_index = iff_lookup(iff_name.c_str());
 	if (iff_index < 0)
 		return anchor_t::invalid();
 
-	// restrict to players?
-	if (stristr(name+5, "player") != NULL)
+	if (restrict_to_players)
 		return anchor_t(iff_index | ANCHOR_SPECIAL_ARRIVAL | ANCHOR_SPECIAL_ARRIVAL_PLAYER);
 	else
 		return anchor_t(iff_index | ANCHOR_SPECIAL_ARRIVAL);
 }
 
-anchor_t get_anchor(const char *name)
+anchor_t get_anchor(const char *name, bool parse_time)
 {
 	auto special_anchor = get_special_anchor(name);
 
 	if (special_anchor.isValid())
 		return special_anchor;
 
-	return anchor_t(get_parse_name_index(name) | ANCHOR_IS_PARSE_NAMES_INDEX);
+	if (parse_time)
+		return anchor_t(get_parse_name_index(name) | ANCHOR_IS_PARSE_NAMES_INDEX);
+
+	return anchor_t(ship_registry_get_index(name));
+}
+
+SCP_string get_anchor_name(anchor_t anchor)
+{
+	if (anchor.isValid() && (anchor.value() & ANCHOR_SPECIAL_ARRIVAL))
+	{
+		char name[NAME_LENGTH + 15];
+		stuff_special_arrival_anchor_name(name, anchor.value(), false);
+		return name;
+	}
+
+	auto ship_entry = ship_registry_get(anchor);
+	return ship_entry ? ship_entry->name : "<no anchor>";
+}
+
+int get_delay_seconds(int delay)
+{
+	if (delay <= 0)
+		return -delay;
+
+	return std::max(0, (timestamp_until(delay) + MILLISECONDS_PER_SECOND - 1) / MILLISECONDS_PER_SECOND);
 }
 
 /**
