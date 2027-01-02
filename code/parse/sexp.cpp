@@ -24243,7 +24243,7 @@ void sexp_set_arrival_info(int node)
 		shipp->arrival_anchor = arrival_anchor;
 		shipp->arrival_path_mask = arrival_mask;
 		shipp->arrival_distance = arrival_distance;
-		shipp->arrival_delay = arrival_delay;
+		shipp->arrival_delay = -arrival_delay;	// negative until the timer starts
 
 		shipp->flags.set(Ship::Ship_Flags::No_arrival_warp, !show_warp);
 		shipp->flags.set(Ship::Ship_Flags::Same_arrival_warp_when_docked, !adjust_warp_when_docked);
@@ -24256,7 +24256,7 @@ void sexp_set_arrival_info(int node)
 		wingp->arrival_anchor = arrival_anchor;
 		wingp->arrival_path_mask = arrival_mask;
 		wingp->arrival_distance = arrival_distance;
-		wingp->arrival_delay = arrival_delay;
+		wingp->arrival_delay = -arrival_delay;
 
 		wingp->flags.set(Ship::Wing_Flags::No_arrival_warp, !show_warp);
 		wingp->flags.set(Ship::Wing_Flags::Same_arrival_warp_when_docked, !adjust_warp_when_docked);
@@ -24269,7 +24269,7 @@ void sexp_set_arrival_info(int node)
 		p_objp->arrival_anchor = arrival_anchor;
 		p_objp->arrival_path_mask = arrival_mask;
 		p_objp->arrival_distance = arrival_distance;
-		p_objp->arrival_delay = arrival_delay;
+		p_objp->arrival_delay = -arrival_delay;
 
 		p_objp->flags.set(Mission::Parse_Object_Flags::SF_No_arrival_warp, !show_warp);
 		p_objp->flags.set(Mission::Parse_Object_Flags::SF_Same_arrival_warp_when_docked, !adjust_warp_when_docked);
@@ -24342,7 +24342,7 @@ void sexp_set_departure_info(int node)
 		shipp->departure_location = departure_location;
 		shipp->departure_anchor = departure_anchor;
 		shipp->departure_path_mask = departure_mask;
-		shipp->departure_delay = departure_delay;
+		shipp->departure_delay = -departure_delay;	// negative until the timer starts
 
 		shipp->flags.set(Ship::Ship_Flags::No_departure_warp, !show_warp);
 		shipp->flags.set(Ship::Ship_Flags::Same_departure_warp_when_docked, !adjust_warp_when_docked);
@@ -24354,7 +24354,7 @@ void sexp_set_departure_info(int node)
 		wingp->departure_location = departure_location;
 		wingp->departure_anchor = departure_anchor;
 		wingp->departure_path_mask = departure_mask;
-		wingp->departure_delay = departure_delay;
+		wingp->departure_delay = -departure_delay;
 
 		wingp->flags.set(Ship::Wing_Flags::No_departure_warp, !show_warp);
 		wingp->flags.set(Ship::Wing_Flags::Same_departure_warp_when_docked, !adjust_warp_when_docked);
@@ -24366,7 +24366,7 @@ void sexp_set_departure_info(int node)
 		p_objp->departure_location = departure_location;
 		p_objp->departure_anchor = departure_anchor;
 		p_objp->departure_path_mask = departure_mask;
-		p_objp->departure_delay = departure_delay;
+		p_objp->departure_delay = -departure_delay;
 
 		p_objp->flags.set(Mission::Parse_Object_Flags::SF_No_departure_warp, !show_warp);
 		p_objp->flags.set(Mission::Parse_Object_Flags::SF_Same_departure_warp_when_docked, !adjust_warp_when_docked);
@@ -42193,7 +42193,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t3: Arrival anchor (optional; only required for certain locations)\r\n"
 		"\t4: Arrival path mask (optional; this is a bitfield where the bits set to 1 correspond to the paths to use; defaults to 0 which is a special case that means all paths can be used)\r\n"
 		"\t5: Arrival distance (optional; defaults to 0)\r\n"
-		"\t6: Arrival delay (optional; defaults to 0)\r\n"
+		"\t6: Arrival delay in seconds (optional; defaults to 0); setting it again restarts the delay\r\n"
 		"\t7: Whether to show a jump effect if arriving from subspace (optional; defaults to true)\r\n"
 		"\t8: Whether to adjust the size of the jump effect if the ship is docked (optional; defaults to true)\r\n"
 	},
@@ -42205,7 +42205,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t2: Departure location\r\n"
 		"\t3: Departure anchor (optional; only required for certain locations)\r\n"
 		"\t4: Departure path mask (optional; this is a bitfield where the bits set to 1 correspond to the paths to use; defaults to 0 which is a special case that means all paths can be used)\r\n"
-		"\t5: Departure delay (optional; defaults to 0)\r\n"
+		"\t5: Departure delay in seconds (optional; defaults to 0); setting it again restarts the delay\r\n"
 		"\t6: Whether to show a jump effect if departing to subspace (optional; defaults to true)\r\n"
 		"\t7: Whether to adjust the size of the jump effect if the ship is docked (optional; defaults to true)\r\n"
 	},

@@ -60,6 +60,12 @@ anchor_t get_anchor(const char *name, bool parse_time);
  */
 SCP_string get_anchor_name(anchor_t anchor);
 
+/**
+ * @brief Gets the seconds that are left of an arrival or departure delay
+ * @param[in] delay The delay of a ship or wing: negative seconds until the cue is true, and a timestamp after that
+ */
+int get_delay_seconds(int delay);
+
 void check_anchor_for_hangar_bay(SCP_string &message, SCP_set<anchor_t> &anchors_checked, anchor_t anchor, const char *other_name, bool other_is_ship, bool is_arrival);
 
 // MISSION_VERSION should be the earliest version of FSO that can load the current mission format without

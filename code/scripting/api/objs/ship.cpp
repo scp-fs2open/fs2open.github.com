@@ -257,7 +257,7 @@ ADE_FUNC(getFlag, l_Ship, "string flag_name", "Checks whether one or more flags 
 	return ADE_RETURN_TRUE;
 }
 
-static int ship_getset_helper(lua_State* L, int ship::* field, bool canSet = false, bool canBeNegative = false)
+static int ship_getset_helper(lua_State* L, int ship::* field, bool canSet = false, bool canBeNegative = false, bool isDelay = false)
 {
 	object_h* objh = nullptr;
 	int value = 0;
@@ -274,13 +274,13 @@ static int ship_getset_helper(lua_State* L, int ship::* field, bool canSet = fal
 		if (canSet)
 		{
 			if (canBeNegative || value >= 0)
-				shipp->*field = value;
+				shipp->*field = isDelay ? -value : value;
 		}
 		else
 			LuaError(L, "This property is read only.");
 	}
 
-	return ade_set_args(L, "i", shipp->*field);
+	return ade_set_args(L, "i", isDelay ? get_delay_seconds(shipp->*field) : shipp->*field);
 }
 
 ADE_VIRTVAR(ShieldArmorClass, l_Ship, "string", "Current Armor class of the ships' shield", "string", "Armor class name, or empty string if none is set")
@@ -1418,14 +1418,14 @@ ADE_VIRTVAR(DeparturePathMask, l_Ship, "number", "The ship's departure path mask
 	return ship_getset_helper(L, &ship::departure_path_mask, true);
 }
 
-ADE_VIRTVAR(ArrivalDelay, l_Ship, "number", "The ship's arrival delay", "number", "Arrival delay, or nil if handle is invalid")
+ADE_VIRTVAR(ArrivalDelay, l_Ship, "number", "The ship's arrival delay in seconds. Once the arrival cue is true, this is the time that is left.", "number", "Arrival delay, or nil if handle is invalid")
 {
-	return ship_getset_helper(L, &ship::arrival_delay, true);
+	return ship_getset_helper(L, &ship::arrival_delay, true, false, true);
 }
 
-ADE_VIRTVAR(DepartureDelay, l_Ship, "number", "The ship's departure delay", "number", "Departure delay, or nil if handle is invalid")
+ADE_VIRTVAR(DepartureDelay, l_Ship, "number", "The ship's departure delay in seconds. Once the departure cue is true, this is the time that is left.", "number", "Departure delay, or nil if handle is invalid")
 {
-	return ship_getset_helper(L, &ship::departure_delay, true);
+	return ship_getset_helper(L, &ship::departure_delay, true, false, true);
 }
 
 ADE_VIRTVAR(ArrivalDistance, l_Ship, "number", "The ship's arrival distance", "number", "Arrival distance, or nil if handle is invalid")

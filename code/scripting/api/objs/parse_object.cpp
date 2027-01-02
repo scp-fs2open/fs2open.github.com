@@ -228,7 +228,7 @@ ADE_FUNC(getFlag, l_ParseObject, "string flag_name", "Checks whether one or more
 	return ADE_RETURN_TRUE;
 }
 
-static int parse_object_getset_helper(lua_State* L, int p_object::* field, bool canSet = false, bool canBeNegative = false)
+static int parse_object_getset_helper(lua_State* L, int p_object::* field, bool canSet = false, bool canBeNegative = false, bool isDelay = false)
 {
 	parse_object_h* poh = nullptr;
 	int value = 0;
@@ -243,13 +243,13 @@ static int parse_object_getset_helper(lua_State* L, int p_object::* field, bool 
 		if (canSet)
 		{
 			if (canBeNegative || value >= 0)
-				poh->getObject()->*field = value;
+				poh->getObject()->*field = isDelay ? -value : value;
 		}
 		else
 			LuaError(L, "This property is read only.");
 	}
 
-	return ade_set_args(L, "i", poh->getObject()->*field);
+	return ade_set_args(L, "i", isDelay ? get_delay_seconds(poh->getObject()->*field) : poh->getObject()->*field);
 }
 
 ADE_VIRTVAR(Position, l_ParseObject, "vector", "The position at which the parsed ship will arrive.", "vector",
@@ -544,14 +544,14 @@ ADE_VIRTVAR(DeparturePathMask, l_ParseObject, "number", "The ship's departure pa
 	return parse_object_getset_helper(L, &p_object::departure_path_mask, true);
 }
 
-ADE_VIRTVAR(ArrivalDelay, l_ParseObject, "number", "The ship's arrival delay", "number", "Arrival delay, or nil if handle is invalid")
+ADE_VIRTVAR(ArrivalDelay, l_ParseObject, "number", "The ship's arrival delay in seconds. Once the arrival cue is true, this is the time that is left.", "number", "Arrival delay, or nil if handle is invalid")
 {
-	return parse_object_getset_helper(L, &p_object::arrival_delay, true);
+	return parse_object_getset_helper(L, &p_object::arrival_delay, true, false, true);
 }
 
-ADE_VIRTVAR(DepartureDelay, l_ParseObject, "number", "The ship's departure delay", "number", "Departure delay, or nil if handle is invalid")
+ADE_VIRTVAR(DepartureDelay, l_ParseObject, "number", "The ship's departure delay in seconds. Once the departure cue is true, this is the time that is left.", "number", "Departure delay, or nil if handle is invalid")
 {
-	return parse_object_getset_helper(L, &p_object::departure_delay, true);
+	return parse_object_getset_helper(L, &p_object::departure_delay, true, false, true);
 }
 
 ADE_VIRTVAR(ArrivalDistance, l_ParseObject, "number", "The ship's arrival distance", "number", "Arrival distance, or nil if handle is invalid")

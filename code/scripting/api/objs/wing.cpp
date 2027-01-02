@@ -182,7 +182,7 @@ ADE_FUNC(makeWingArrive, l_Wing, nullptr, "Causes this wing to arrive as if its 
 	return mission_maybe_make_wing_arrive(wingnum, true) ? ADE_RETURN_TRUE : ADE_RETURN_FALSE;
 }
 
-static int wing_getset_helper(lua_State* L, int wing::* field, bool canSet = false, bool canBeNegative = false)
+static int wing_getset_helper(lua_State* L, int wing::* field, bool canSet = false, bool canBeNegative = false, bool isDelay = false)
 {
 	int wingnum = 0, value = 0;
 	if (!ade_get_args(L, "o|i", l_Wing.Get(&wingnum), &value))
@@ -196,13 +196,13 @@ static int wing_getset_helper(lua_State* L, int wing::* field, bool canSet = fal
 		if (canSet)
 		{
 			if (canBeNegative || value >= 0)
-				Wings[wingnum].*field = value;
+				Wings[wingnum].*field = isDelay ? -value : value;
 		}
 		else
 			LuaError(L, "This property is read only.");
 	}
 
-	return ade_set_args(L, "i", Wings[wingnum].*field);
+	return ade_set_args(L, "i", isDelay ? get_delay_seconds(Wings[wingnum].*field) : Wings[wingnum].*field);
 }
 
 ADE_VIRTVAR(Formation, l_Wing, "wingformation", "Gets or sets the formation of the wing.", "wingformation", "Wing formation, or nil if wing is invalid")
@@ -359,14 +359,14 @@ ADE_VIRTVAR(DeparturePathMask, l_Wing, "number", "The wing's departure path mask
 	return wing_getset_helper(L, &wing::departure_path_mask, true);
 }
 
-ADE_VIRTVAR(ArrivalDelay, l_Wing, "number", "The wing's arrival delay", "number", "Arrival delay, or nil if handle is invalid")
+ADE_VIRTVAR(ArrivalDelay, l_Wing, "number", "The wing's arrival delay in seconds. Once the arrival cue is true, this is the time that is left.", "number", "Arrival delay, or nil if handle is invalid")
 {
-	return wing_getset_helper(L, &wing::arrival_delay, true);
+	return wing_getset_helper(L, &wing::arrival_delay, true, false, true);
 }
 
-ADE_VIRTVAR(DepartureDelay, l_Wing, "number", "The wing's departure delay", "number", "Departure delay, or nil if handle is invalid")
+ADE_VIRTVAR(DepartureDelay, l_Wing, "number", "The wing's departure delay in seconds. Once the departure cue is true, this is the time that is left.", "number", "Departure delay, or nil if handle is invalid")
 {
-	return wing_getset_helper(L, &wing::departure_delay, true);
+	return wing_getset_helper(L, &wing::departure_delay, true, false, true);
 }
 
 ADE_VIRTVAR(ArrivalDistance, l_Wing, "number", "The wing's arrival distance", "number", "Arrival distance, or nil if handle is invalid")

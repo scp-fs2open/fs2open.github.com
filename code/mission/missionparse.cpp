@@ -9336,6 +9336,14 @@ SCP_string get_anchor_name(anchor_t anchor)
 	return ship_entry ? ship_entry->name : "<no anchor>";
 }
 
+int get_delay_seconds(int delay)
+{
+	if (delay <= 0)
+		return -delay;
+
+	return std::max(0, (timestamp_until(delay) + MILLISECONDS_PER_SECOND - 1) / MILLISECONDS_PER_SECOND);
+}
+
 /**
  * See if an arrival/departure anchor is missing a hangar bay.  If it is, the message parameter will be populated with an appropriate error.
  */
