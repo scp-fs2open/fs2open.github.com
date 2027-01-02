@@ -595,6 +595,7 @@ void init_function_pointers()
 
 	// now for the bitmap functions
 	gr_screen.gf_bm_free_data = vulkan_bm_free_data;
+	gr_screen.gf_bm_release_render_target = vulkan_bm_release_render_target;
 	gr_screen.gf_bm_create = vulkan_bm_create;
 	gr_screen.gf_bm_init = vulkan_bm_init;
 	gr_screen.gf_bm_page_in_start = vulkan_bm_page_in_start;

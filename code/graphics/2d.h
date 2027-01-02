@@ -948,6 +948,8 @@ typedef struct screen {
 
 	std::function<int(int handle, int* width, int* height, int* bpp, int* mm_lvl, int flags)> gf_bm_make_render_target;
 	std::function<int(int handle, int face)> gf_bm_set_render_target;
+	// Frees what is necessary to draw into the texture. The texture and its content stay valid.
+	std::function<void(bitmap_slot* slot)> gf_bm_release_render_target;
 
 	std::function<void(int)> gf_set_texture_addressing;
 
@@ -1419,6 +1421,7 @@ void gr_set_bitmap(int bitmap_num, int alphablend = GR_ALPHABLEND_NONE, int bitb
 #define gr_bm_data					GR_CALL(gr_screen.gf_bm_data)
 
 #define gr_bm_make_render_target					GR_CALL(gr_screen.gf_bm_make_render_target)
+#define gr_bm_release_render_target				GR_CALL(gr_screen.gf_bm_release_render_target)
 
 inline int gr_bm_set_render_target(int n, int face = -1)
 {

@@ -124,6 +124,13 @@ public:
 	void bm_free_data(bitmap_slot* slot, bool release) const;
 
 	/**
+	 * @brief Free the resources that are necessary to draw into a render target
+	 *
+	 * The color image and its view stay valid, so the texture can still be drawn.
+	 */
+	void bm_release_render_target(bitmap_slot* slot) const;
+
+	/**
 	 * @brief Upload bitmap data to GPU
 	 * @param compType Compression type (DDS_DXT1/3/5, DDS_BC7) or 0 for uncompressed
 	 */
@@ -480,6 +487,7 @@ void vulkan_generate_mipmap_chain(vk::CommandBuffer cmd, vk::Image image,
 int vulkan_preload(int bitmap_num, int is_aabitmap);
 void vulkan_bm_create(bitmap_slot* slot);
 void vulkan_bm_free_data(bitmap_slot* slot, bool release);
+void vulkan_bm_release_render_target(bitmap_slot* slot);
 void vulkan_bm_init(bitmap_slot* slot);
 bool vulkan_bm_data(int handle, bitmap* bm);
 void vulkan_bm_page_in_start();

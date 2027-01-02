@@ -1145,6 +1145,7 @@ void gr_opengl_init_function_pointers()
 
 	// now for the bitmap functions
 	gr_screen.gf_bm_free_data			= gr_opengl_bm_free_data;
+	gr_screen.gf_bm_release_render_target	= opengl_kill_render_target;
 	gr_screen.gf_bm_create				= gr_opengl_bm_create;
 	gr_screen.gf_bm_init				= gr_opengl_bm_init;
 	gr_screen.gf_bm_page_in_start		= gr_opengl_bm_page_in_start;

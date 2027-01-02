@@ -125,6 +125,64 @@ bool lockedAsAlphaMask(int handle, const bitmap* bm, bool isCompressed)
 	return !isCompressed && bm->bpp > 8 && (bm_get_entry(handle)->used_flags & BMP_AABITMAP) != 0;
 }
 
+// Queues the resources that only a render target has. The color image and its sampling view are not changed.
+void releaseRenderTargetAttachments(tcache_slot_vulkan* ts)
+{
+	auto* deletionQueue = getDeletionQueue();
+
+	// Cubemap per-face framebuffers and views (must be before ts->framebuffer
+	// since framebuffer may alias cubeFaceFramebuffers[0])
+	for (auto& fb : ts->cubeFaceFramebuffers) {
+		if (fb) {
+			deletionQueue->queueFramebuffer(fb);
+			fb = nullptr;
+		}
+	}
+	for (auto& v : ts->cubeFaceViews) {
+		if (v) {
+			deletionQueue->queueImageView(v);
+			v = nullptr;
+		}
+	}
+	// If framebuffer was aliased to cubeFaceFramebuffers[0], it's already cleaned up
+	if (ts->isCubemap) {
+		ts->framebuffer = nullptr;
+	}
+
+	if (ts->framebuffer) {
+		deletionQueue->queueFramebuffer(ts->framebuffer);
+		ts->framebuffer = nullptr;
+	}
+
+	if (ts->renderPass) {
+		deletionQueue->queueRenderPass(ts->renderPass);
+		ts->renderPass = nullptr;
+	}
+
+	if (ts->renderPassLoad) {
+		deletionQueue->queueRenderPass(ts->renderPassLoad);
+		ts->renderPassLoad = nullptr;
+	}
+
+	if (ts->framebufferView) {
+		deletionQueue->queueImageView(ts->framebufferView);
+		ts->framebufferView = nullptr;
+	}
+
+	if (ts->depthImageView) {
+		deletionQueue->queueImageView(ts->depthImageView);
+		ts->depthImageView = nullptr;
+	}
+
+	if (ts->depthImage) {
+		deletionQueue->queueImage(ts->depthImage, ts->depthAllocation);
+		ts->depthImage = nullptr;
+		ts->depthAllocation = VulkanAllocation{};  // Clear to prevent double-free
+	}
+
+	ts->isRenderTarget = false;
+}
+
 } // namespace
 
 VulkanTextureManager* getTextureManager()
@@ -524,59 +582,11 @@ void VulkanTextureManager::bm_free_data(bitmap_slot* slot, bool release) const
 	// Queue resources for deferred destruction to avoid destroying
 	// resources that may still be referenced by in-flight command buffers
 
-	// Cubemap per-face framebuffers and views (must be before ts->framebuffer
-	// since framebuffer may alias cubeFaceFramebuffers[0])
-	for (auto& fb : ts->cubeFaceFramebuffers) {
-		if (fb) {
-			deletionQueue->queueFramebuffer(fb);
-			fb = nullptr;
-		}
-	}
-	for (auto& v : ts->cubeFaceViews) {
-		if (v) {
-			deletionQueue->queueImageView(v);
-			v = nullptr;
-		}
-	}
-	// If framebuffer was aliased to cubeFaceFramebuffers[0], it's already cleaned up
-	if (ts->isCubemap) {
-		ts->framebuffer = nullptr;
-	}
-
-	if (ts->framebuffer) {
-		deletionQueue->queueFramebuffer(ts->framebuffer);
-		ts->framebuffer = nullptr;
-	}
-
-	if (ts->renderPass) {
-		deletionQueue->queueRenderPass(ts->renderPass);
-		ts->renderPass = nullptr;
-	}
-
-	if (ts->renderPassLoad) {
-		deletionQueue->queueRenderPass(ts->renderPassLoad);
-		ts->renderPassLoad = nullptr;
-	}
+	releaseRenderTargetAttachments(ts);
 
 	if (ts->imageView) {
 		deletionQueue->queueImageView(ts->imageView);
 		ts->imageView = nullptr;
-	}
-
-	if (ts->framebufferView) {
-		deletionQueue->queueImageView(ts->framebufferView);
-		ts->framebufferView = nullptr;
-	}
-
-	if (ts->depthImageView) {
-		deletionQueue->queueImageView(ts->depthImageView);
-		ts->depthImageView = nullptr;
-	}
-
-	if (ts->depthImage) {
-		deletionQueue->queueImage(ts->depthImage, ts->depthAllocation);
-		ts->depthImage = nullptr;
-		ts->depthAllocation = VulkanAllocation{};  // Clear to prevent double-free
 	}
 
 	if (ts->image) {
@@ -591,6 +601,15 @@ void VulkanTextureManager::bm_free_data(bitmap_slot* slot, bool release) const
 		delete ts;
 		slot->gr_info = nullptr;
 	}
+}
+
+void VulkanTextureManager::bm_release_render_target(bitmap_slot* slot) const
+{
+	if (!m_initialized || !slot || !slot->gr_info) {
+		return;
+	}
+
+	releaseRenderTargetAttachments(static_cast<tcache_slot_vulkan*>(slot->gr_info));
 }
 
 bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int compType,
